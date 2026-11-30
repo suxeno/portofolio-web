@@ -334,10 +334,11 @@ test('desktop writing artwork reveals only cleared text as it moves, and reverse
    await new Promise(resolve=>setTimeout(resolve,1200));
    const section=document.querySelector('#writing'), frame=section.querySelector('.writing-art-frame'), content=section.lastElementChild;
    const art=frame.getBoundingClientRect(), text=content.getBoundingClientRect();
-   return {art,text,opacity:Number(getComputedStyle(content).opacity),clip:getComputedStyle(content).clipPath,hidden:content.inert || content.getAttribute('aria-hidden')==='true'};
+   return {art,text,section:section.getBoundingClientRect().toJSON(),opacity:Number(getComputedStyle(content).opacity),clip:getComputedStyle(content).clipPath,hidden:content.inert || content.getAttribute('aria-hidden')==='true'};
   },{start,progress});
   const initial=await sample(0), moving=await sample(.55);
-  assert.ok(initial.art.width>=1280-2 && initial.art.height>=800-2,JSON.stringify(initial));
+  assert.ok(initial.art.width > initial.text.width,JSON.stringify(initial));
+  assert.ok(initial.art.left>=initial.section.left-2 && initial.art.right<=initial.section.right+2 && initial.art.top>=initial.section.top-2 && initial.art.bottom<=initial.section.bottom+2,JSON.stringify(initial));
   assert.equal(initial.hidden,true);
   assert.ok(moving.opacity>.99 && !moving.hidden,JSON.stringify(moving));
   const clipLeft=parseFloat(moving.clip.split(' ').at(-1));

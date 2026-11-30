@@ -28,6 +28,12 @@ if (section && frame && content) {
     gsap.set(content, { autoAlpha: 1, clipPath: 'inset(0 0 0 100%)' });
     const timeline = gsap.timeline({
       scrollTrigger: { trigger: section, start: 'top top', end: '+=120%', pin: true, scrub: 0.4, invalidateOnRefresh: true },
+      onUpdate: () => {
+        if (timeline.time() <= 0.4) {
+          hideContent();
+          content.style.clipPath = 'inset(0 0 0 100%)';
+        } else updateReveal();
+      },
     });
     const centered = {
       x: () => {
@@ -36,12 +42,12 @@ if (section && frame && content) {
       },
       y: () => {
         const column = frame.offsetParent as HTMLElement;
-        return innerHeight / 2 - (column.offsetTop + frame.offsetTop + frame.offsetHeight / 2);
+        return section.offsetHeight / 2 - (column.offsetTop + frame.offsetTop + frame.offsetHeight / 2);
       },
     };
-    timeline.fromTo(frame, { ...centered, scale: () => Math.max(innerWidth / frame.offsetWidth, innerHeight / frame.offsetHeight) }, { scale: 1, duration: 0.4, onUpdate: updateReveal })
-      .to(frame, { x: 0, y: 0, duration: 1, onUpdate: updateReveal });
-    timeline.to(content, { clipPath: 'inset(0 0 0 0px)', duration: 0.25, onStart: revealContent }, '+=0');
+    timeline.fromTo(frame, { ...centered, scale: () => Math.min(section.offsetWidth / frame.offsetWidth, section.offsetHeight / frame.offsetHeight) }, { scale: 1, duration: 0.4 })
+      .to(frame, { x: 0, y: 0, duration: 1 });
+    timeline.to(content, { clipPath: 'inset(0 0 0 0px)', duration: 0.25 }, '+=0');
     return () => { timeline.scrollTrigger?.kill(); timeline.kill(); gsap.set([frame, content], { clearProps: 'transform,opacity,visibility,clip-path' }); revealContent(); };
   });
 }
