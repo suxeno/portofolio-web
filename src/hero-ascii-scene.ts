@@ -17,9 +17,11 @@ function makeGlyphScene(
   profile: PackedProfile,
   font: Font,
   uniforms: { uPointer: { value: THREE.Vector2 }; uRadius: { value: number }; uHover: { value: number } },
+  variant: 'mono' | 'orig',
 ): GlyphScene {
-  const data = profile.mono;
-  const stride = 4;
+  const isOrig = variant === 'orig';
+  const data = profile[variant];
+  const stride = isOrig ? 5 : 4;
   const byGlyph = new Map<number, number[][]>();
   for (let offset = 0; offset < data.length; offset += stride) {
     const glyph = data[offset];
@@ -31,6 +33,10 @@ function makeGlyphScene(
   const scene = new THREE.Scene();
   const geometries: THREE.BufferGeometry[] = [];
   const material = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+  material.customProgramCacheKey = () => variant;
+  const maskCheck = isOrig
+    ? 'if (uHover < 0.5 || distance(gl_FragCoord.xy, uPointer) > uRadius) discard;'
+    : 'if (uHover > 0.5 && distance(gl_FragCoord.xy, uPointer) <= uRadius) discard;';
   material.onBeforeCompile = shader => {
     shader.uniforms.uPointer = uniforms.uPointer;
     shader.uniforms.uRadius = uniforms.uRadius;
@@ -45,15 +51,11 @@ function makeGlyphScene(
       )
       .replace(
         '#include <opaque_fragment>',
-        `#include <opaque_fragment>
-if (uHover > 0.5) {
-  float dist = distance(gl_FragCoord.xy, uPointer);
-  float bloodMask = 1.0 - smoothstep(uRadius * 0.55, uRadius, dist);
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.36, 0.005, 0.008), bloodMask * 0.92);
-}`,
+        `#include <opaque_fragment>\n${maskCheck}`,
       );
   };
   const temp = new THREE.Object3D();
+  const color = new THREE.Color();
   for (const [glyph, instances] of byGlyph) {
     const geometry = new TextGeometry(profile.chars[glyph], {
       font,
@@ -69,8 +71,13 @@ if (uHover > 0.5) {
       temp.position.set(instance[1], instance[2], instance[3] * SCENE.depthScale);
       temp.updateMatrix();
       mesh.setMatrixAt(index, temp.matrix);
+      if (isOrig) {
+        color.setHex(instance[4]);
+        mesh.setColorAt(index, color);
+      }
     });
     mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     scene.add(mesh);
     geometries.push(geometry);
   }
@@ -88,6 +95,7 @@ function initAsciiProfile(): void {
   };
   let renderer: THREE.WebGLRenderer | undefined;
   let mono: GlyphScene | undefined;
+  let orig: GlyphScene | undefined;
   let camera: THREE.PerspectiveCamera | undefined;
   let observer: IntersectionObserver | undefined;
   let frame = 0;
@@ -98,7 +106,13 @@ function initAsciiProfile(): void {
   const render = () => {
     frame = 0;
     if (!visible || document.hidden || document.body.classList.contains('title-paused')) return;
-    if (renderer && mono && camera) renderer.render(mono.scene, camera);
+    if (!renderer || !mono || !orig || !camera) return;
+    renderer.clear();
+    renderer.render(mono.scene, camera);
+    if (uniforms.uHover.value > 0.5) {
+      renderer.clearDepth();
+      renderer.render(orig.scene, camera);
+    }
   };
   const scheduleRender = () => { if (!frame) frame = requestAnimationFrame(render); };
   const resize = () => {
@@ -151,6 +165,8 @@ function initAsciiProfile(): void {
     reduced.removeEventListener('change', sync);
     mono?.geometries.forEach(geometry => geometry.dispose());
     mono?.materials.forEach(material => material.dispose());
+    orig?.geometries.forEach(geometry => geometry.dispose());
+    orig?.materials.forEach(material => material.dispose());
     renderer?.dispose();
     renderer?.domElement.remove();
     lens?.remove();
@@ -166,10 +182,12 @@ function initAsciiProfile(): void {
       camera = new THREE.PerspectiveCamera(SCENE.fov, 1, 0.1, 2000);
       camera.position.set(SCENE.lookAtX, SCENE.lookAtY, SCENE.displayCameraZ);
       camera.lookAt(SCENE.lookAtX, SCENE.lookAtY, 0);
-      mono = makeGlyphScene(profile, font, uniforms);
+      mono = makeGlyphScene(profile, font, uniforms, 'mono');
+      orig = makeGlyphScene(profile, font, uniforms, 'orig');
       renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setClearColor(0x000000, 0);
+      renderer.autoClear = false;
       renderer.domElement.className = 'ascii-profile-canvas ascii-profile-mono';
       renderer.domElement.setAttribute('aria-hidden', 'true');
       panel.append(renderer.domElement);
