@@ -323,6 +323,34 @@ test('mobile writing and achievement artwork leads its heading in normal flow', 
   } finally { await page.close(); }
  }
 });
+test('desktop writing artwork clears the title before revealing content and stays beside it', async () => {
+ const page=await browser.newPage({viewport:{width:1280,height:800}});
+ try {
+  await page.goto(url); await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('.boot'));
+  const start=await page.locator('#writing').evaluate(section=>section.getBoundingClientRect().top+scrollY);
+  const sample=async progress=>page.evaluate(async ({start,progress})=>{
+   scrollTo(0,start+innerHeight*2*progress);
+   await new Promise(resolve=>setTimeout(resolve,1200));
+   const section=document.querySelector('#writing'), frame=section.querySelector('.writing-art-frame'), content=section.lastElementChild;
+   const art=frame.getBoundingClientRect(), text=content.getBoundingClientRect();
+   return {centerX:(art.left+art.right)/2,centerY:(art.top+art.bottom)/2,artWidth:art.width,artRight:art.right,textLeft:text.left,opacity:Number(getComputedStyle(content).opacity),hidden:content.inert || content.getAttribute('aria-hidden')==='true'};
+  },{start,progress});
+  const large=await sample(.1), centered=await sample(.35);
+  for (const phase of [large,centered]) {
+   assert.ok(Math.abs(phase.centerX-640)<3 && Math.abs(phase.centerY-400)<3,JSON.stringify(phase));
+   assert.equal(phase.opacity,0);
+   assert.equal(phase.hidden,true);
+  }
+  assert.ok(large.artWidth>centered.artWidth,JSON.stringify({large,centered}));
+  const settled=await sample(1);
+  assert.ok(settled.opacity>.99 && !settled.hidden,JSON.stringify(settled));
+  assert.ok(settled.artRight<=settled.textLeft,JSON.stringify(settled));
+  const reversed=await sample(.35);
+  assert.equal(reversed.opacity,0);
+  assert.equal(reversed.hidden,true);
+ } finally { await page.close(); }
+});
 
 test('project descriptions use the full width inside the card border', async () => {
  for (const width of [390, 1440]) {
