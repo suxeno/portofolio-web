@@ -145,7 +145,7 @@ test('hero ASCII Three.js panel renders cleanly and respects no-JS and reduced-m
       const box = await page.locator('.motion-panel canvas').boundingBox();
       assert.ok(box && box.width > 200 && box.height > 200, `ASCII canvas renders at ${width}: ${JSON.stringify(box)}`);
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      assert.equal(await page.locator('.motion-panel .ascii-profile-lens.is-visible').count(), 1, 'hover reveals blood-red lens');
+      assert.equal(await page.locator('.motion-panel .ascii-profile-lens.is-visible').count(), 1, 'hover reveals color lens');
     } finally { await page.close(); }
   }
   const noJsCtx = await browser.newContext({javaScriptEnabled: false, viewport:{width:1280, height:900}});
