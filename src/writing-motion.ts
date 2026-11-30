@@ -8,7 +8,8 @@ const frame = section?.querySelector<HTMLElement>('.writing-art-frame');
 const content = section?.lastElementChild as HTMLElement | null;
 
 if (section && frame && content) {
-  gsap.matchMedia().add('(min-width: 900px) and (prefers-reduced-motion: no-preference)', () => {
+  gsap.matchMedia().add('(min-width: 900px) and (min-height: 700px) and (prefers-reduced-motion: no-preference)', () => {
+    if (section.offsetHeight > innerHeight) return;
     const hideContent = () => {
       content.inert = true;
       content.setAttribute('aria-hidden', 'true');
@@ -20,7 +21,7 @@ if (section && frame && content) {
     hideContent();
     gsap.set(content, { autoAlpha: 0 });
     const timeline = gsap.timeline({
-      scrollTrigger: { trigger: section, start: 'top top', end: '+=200%', pin: true, scrub: 1, invalidateOnRefresh: true },
+      scrollTrigger: { trigger: section, start: 'top top', end: '+=120%', pin: true, scrub: 0.4, invalidateOnRefresh: true },
     });
     const centered = {
       x: () => {
@@ -32,8 +33,7 @@ if (section && frame && content) {
         return innerHeight / 2 - (column.offsetTop + frame.offsetTop + frame.offsetHeight / 2);
       },
     };
-    gsap.set(frame, { ...centered, scale: 1.35 });
-    timeline.to(frame, { scale: 1, duration: 1 })
+    timeline.fromTo(frame, { ...centered, scale: 1.35 }, { scale: 1, duration: 0.4 })
       .to(frame, { x: 0, y: 0, duration: 1 });
     timeline.to(content, { autoAlpha: 1, duration: 0.25, onStart: revealContent, onReverseComplete: hideContent }, '+=0.05');
     return () => { timeline.scrollTrigger?.kill(); timeline.kill(); gsap.set([frame, content], { clearProps: 'transform,opacity,visibility' }); revealContent(); };

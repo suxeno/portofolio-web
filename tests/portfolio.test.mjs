@@ -330,13 +330,13 @@ test('desktop writing artwork clears the title before revealing content and stay
   await page.waitForFunction(() => !document.querySelector('.boot'));
   const start=await page.locator('#writing').evaluate(section=>section.getBoundingClientRect().top+scrollY);
   const sample=async progress=>page.evaluate(async ({start,progress})=>{
-   scrollTo(0,start+innerHeight*2*progress);
+   scrollTo(0,start+innerHeight*1.2*progress);
    await new Promise(resolve=>setTimeout(resolve,1200));
    const section=document.querySelector('#writing'), frame=section.querySelector('.writing-art-frame'), content=section.lastElementChild;
    const art=frame.getBoundingClientRect(), text=content.getBoundingClientRect();
    return {centerX:(art.left+art.right)/2,centerY:(art.top+art.bottom)/2,artWidth:art.width,artRight:art.right,textLeft:text.left,opacity:Number(getComputedStyle(content).opacity),hidden:content.inert || content.getAttribute('aria-hidden')==='true'};
   },{start,progress});
-  const large=await sample(.1), centered=await sample(.35);
+  const large=await sample(.05), centered=await sample(.15);
   for (const phase of [large,centered]) {
    assert.ok(Math.abs(phase.centerX-640)<3 && Math.abs(phase.centerY-400)<3,JSON.stringify(phase));
    assert.equal(phase.opacity,0);
@@ -346,10 +346,28 @@ test('desktop writing artwork clears the title before revealing content and stay
   const settled=await sample(1);
   assert.ok(settled.opacity>.99 && !settled.hidden,JSON.stringify(settled));
   assert.ok(settled.artRight<=settled.textLeft,JSON.stringify(settled));
-  const reversed=await sample(.35);
+  const reversed=await sample(.15);
   assert.equal(reversed.opacity,0);
   assert.equal(reversed.hidden,true);
  } finally { await page.close(); }
+});
+
+test('writing remains readable without pinning on narrow or short screens', async () => {
+ for (const viewport of [{width:320,height:700}, {width:768,height:1024}, {width:1024,height:600}]) {
+  const page=await browser.newPage({viewport, reducedMotion:'no-preference'});
+  try {
+   await page.goto(url); await page.keyboard.press('Escape');
+   await page.waitForFunction(() => !document.querySelector('.boot'));
+   const layout=await page.locator('#writing').evaluate(section=>{
+    const art=section.querySelector('.writing-art-frame').getBoundingClientRect();
+    const content=section.lastElementChild, text=content.getBoundingClientRect();
+    return {art:art.toJSON(),text:text.toJSON(),hidden:content.inert || getComputedStyle(content).visibility==='hidden', overflow:document.documentElement.scrollWidth>innerWidth};
+   });
+   assert.equal(layout.hidden,false,JSON.stringify({viewport,layout}));
+   assert.equal(layout.overflow,false,JSON.stringify({viewport,layout}));
+   assert.ok(layout.art.bottom<=layout.text.top || layout.art.right<=layout.text.left,JSON.stringify({viewport,layout}));
+  } finally { await page.close(); }
+ }
 });
 
 test('project descriptions use the full width inside the card border', async () => {
