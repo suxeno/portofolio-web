@@ -323,6 +323,50 @@ test('mobile writing and achievement artwork leads its heading in normal flow', 
   } finally { await page.close(); }
  }
 });
+test('desktop writing artwork reveals only cleared text as it moves, and reverses', async () => {
+ const page=await browser.newPage({viewport:{width:1280,height:800}});
+ try {
+  await page.goto(url); await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('.boot'));
+  const start=await page.locator('#writing').evaluate(section=>section.getBoundingClientRect().top+scrollY);
+  const sample=async progress=>page.evaluate(async ({start,progress})=>{
+   scrollTo(0,start+innerHeight*1.2*progress);
+   await new Promise(resolve=>setTimeout(resolve,1200));
+   const section=document.querySelector('#writing'), frame=section.querySelector('.writing-art-frame'), content=section.lastElementChild;
+   const art=frame.getBoundingClientRect(), text=content.getBoundingClientRect();
+   return {art,text,section:section.getBoundingClientRect().toJSON(),opacity:Number(getComputedStyle(content).opacity),clip:getComputedStyle(content).clipPath,hidden:content.inert || content.getAttribute('aria-hidden')==='true'};
+  },{start,progress});
+  const initial=await sample(0), moving=await sample(.55);
+  assert.ok(initial.art.width > initial.text.width,JSON.stringify(initial));
+  assert.ok(initial.art.left>=initial.section.left-2 && initial.art.right<=initial.section.right+2 && initial.art.top>=initial.section.top-2 && initial.art.bottom<=initial.section.bottom+2,JSON.stringify(initial));
+  assert.equal(initial.hidden,true);
+  assert.ok(moving.opacity>.99 && !moving.hidden,JSON.stringify(moving));
+  const clipLeft=parseFloat(moving.clip.split(' ').at(-1));
+  assert.ok(moving.art.right<=moving.text.left+clipLeft+2,JSON.stringify({moving,clipLeft}));
+  const settled=await sample(1);
+  assert.match(settled.clip,/^inset\(0px(?: 0px){0,3}\)$/);
+  const reversed=await sample(0);
+  assert.equal(reversed.hidden,true);
+ } finally { await page.close(); }
+});
+
+test('writing remains readable without pinning on narrow or short screens', async () => {
+ for (const viewport of [{width:320,height:700}, {width:768,height:1024}, {width:1024,height:600}]) {
+  const page=await browser.newPage({viewport, reducedMotion:'no-preference'});
+  try {
+   await page.goto(url); await page.keyboard.press('Escape');
+   await page.waitForFunction(() => !document.querySelector('.boot'));
+   const layout=await page.locator('#writing').evaluate(section=>{
+    const art=section.querySelector('.writing-art-frame').getBoundingClientRect();
+    const content=section.lastElementChild, text=content.getBoundingClientRect();
+    return {art:art.toJSON(),text:text.toJSON(),hidden:content.inert || getComputedStyle(content).visibility==='hidden', overflow:document.documentElement.scrollWidth>innerWidth};
+   });
+   assert.equal(layout.hidden,false,JSON.stringify({viewport,layout}));
+   assert.equal(layout.overflow,false,JSON.stringify({viewport,layout}));
+   assert.ok(layout.art.bottom<=layout.text.top || layout.art.right<=layout.text.left,JSON.stringify({viewport,layout}));
+  } finally { await page.close(); }
+ }
+});
 
 test('project descriptions use the full width inside the card border', async () => {
  for (const width of [390, 1440]) {

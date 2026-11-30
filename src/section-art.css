@@ -136,7 +136,8 @@ footer p { flex-basis:100%; margin:0; }
 
 
 /* Latest artwork preview */
-#writing .writing-art-frame .section-art { mix-blend-mode:screen; }
+#writing { background:var(--base); }
+#writing .art-column { mix-blend-mode:screen; }
 #writing .writing-art-frame, #writing .writing-art-frame .section-art { aspect-ratio:1206 / 682; }
 #achievements .achievement-static { width:100%; height:auto; aspect-ratio:400 / 835; max-width:100%; filter:none; opacity:1; }
 @media(min-width:900px) {
