@@ -18,8 +18,14 @@ if (section && frame && content) {
       content.inert = false;
       content.removeAttribute('aria-hidden');
     };
+    const updateReveal = () => {
+      const clear = Math.max(0, Math.min(content.offsetWidth, frame.getBoundingClientRect().right - content.getBoundingClientRect().left));
+      content.style.clipPath = `inset(0 0 0 ${clear}px)`;
+      if (clear < content.offsetWidth) revealContent();
+      else hideContent();
+    };
     hideContent();
-    gsap.set(content, { autoAlpha: 0 });
+    gsap.set(content, { autoAlpha: 1, clipPath: 'inset(0 0 0 100%)' });
     const timeline = gsap.timeline({
       scrollTrigger: { trigger: section, start: 'top top', end: '+=120%', pin: true, scrub: 0.4, invalidateOnRefresh: true },
     });
@@ -33,9 +39,9 @@ if (section && frame && content) {
         return innerHeight / 2 - (column.offsetTop + frame.offsetTop + frame.offsetHeight / 2);
       },
     };
-    timeline.fromTo(frame, { ...centered, scale: 1.35 }, { scale: 1, duration: 0.4 })
-      .to(frame, { x: 0, y: 0, duration: 1 });
-    timeline.to(content, { autoAlpha: 1, duration: 0.25, onStart: revealContent, onReverseComplete: hideContent }, '+=0.05');
-    return () => { timeline.scrollTrigger?.kill(); timeline.kill(); gsap.set([frame, content], { clearProps: 'transform,opacity,visibility' }); revealContent(); };
+    timeline.fromTo(frame, { ...centered, scale: () => Math.max(innerWidth / frame.offsetWidth, innerHeight / frame.offsetHeight) }, { scale: 1, duration: 0.4, onUpdate: updateReveal })
+      .to(frame, { x: 0, y: 0, duration: 1, onUpdate: updateReveal });
+    timeline.to(content, { clipPath: 'inset(0 0 0 0px)', duration: 0.25, onStart: revealContent }, '+=0');
+    return () => { timeline.scrollTrigger?.kill(); timeline.kill(); gsap.set([frame, content], { clearProps: 'transform,opacity,visibility,clip-path' }); revealContent(); };
   });
 }

@@ -323,7 +323,7 @@ test('mobile writing and achievement artwork leads its heading in normal flow', 
   } finally { await page.close(); }
  }
 });
-test('desktop writing artwork clears the title before revealing content and stays beside it', async () => {
+test('desktop writing artwork reveals only cleared text as it moves, and reverses', async () => {
  const page=await browser.newPage({viewport:{width:1280,height:800}});
  try {
   await page.goto(url); await page.keyboard.press('Escape');
@@ -334,20 +334,17 @@ test('desktop writing artwork clears the title before revealing content and stay
    await new Promise(resolve=>setTimeout(resolve,1200));
    const section=document.querySelector('#writing'), frame=section.querySelector('.writing-art-frame'), content=section.lastElementChild;
    const art=frame.getBoundingClientRect(), text=content.getBoundingClientRect();
-   return {centerX:(art.left+art.right)/2,centerY:(art.top+art.bottom)/2,artWidth:art.width,artRight:art.right,textLeft:text.left,opacity:Number(getComputedStyle(content).opacity),hidden:content.inert || content.getAttribute('aria-hidden')==='true'};
+   return {art,text,opacity:Number(getComputedStyle(content).opacity),clip:getComputedStyle(content).clipPath,hidden:content.inert || content.getAttribute('aria-hidden')==='true'};
   },{start,progress});
-  const large=await sample(.05), centered=await sample(.15);
-  for (const phase of [large,centered]) {
-   assert.ok(Math.abs(phase.centerX-640)<3 && Math.abs(phase.centerY-400)<3,JSON.stringify(phase));
-   assert.equal(phase.opacity,0);
-   assert.equal(phase.hidden,true);
-  }
-  assert.ok(large.artWidth>centered.artWidth,JSON.stringify({large,centered}));
+  const initial=await sample(0), moving=await sample(.55);
+  assert.ok(initial.art.width>=1280-2 && initial.art.height>=800-2,JSON.stringify(initial));
+  assert.equal(initial.hidden,true);
+  assert.ok(moving.opacity>.99 && !moving.hidden,JSON.stringify(moving));
+  const clipLeft=parseFloat(moving.clip.split(' ').at(-1));
+  assert.ok(moving.art.right<=moving.text.left+clipLeft+2,JSON.stringify({moving,clipLeft}));
   const settled=await sample(1);
-  assert.ok(settled.opacity>.99 && !settled.hidden,JSON.stringify(settled));
-  assert.ok(settled.artRight<=settled.textLeft,JSON.stringify(settled));
-  const reversed=await sample(.15);
-  assert.equal(reversed.opacity,0);
+  assert.match(settled.clip,/^inset\(0px(?: 0px){0,3}\)$/);
+  const reversed=await sample(0);
   assert.equal(reversed.hidden,true);
  } finally { await page.close(); }
 });
