@@ -16,7 +16,7 @@ const LENS_RADIUS: number = SCENE.lensRadius;
 function makeGlyphScene(
   profile: PackedProfile,
   font: Font,
-  uniforms: { uPointer: { value: THREE.Vector2 }; uRadius: { value: number }; uHover: { value: number } },
+  uniforms: { uPointer: { value: THREE.Vector2 }; uRadius: { value: number }; uHover: { value: number }; uCell: { value: number } },
   variant: 'mono' | 'orig',
 ): GlyphScene {
   const isOrig = variant === 'orig';
@@ -34,20 +34,30 @@ function makeGlyphScene(
   const geometries: THREE.BufferGeometry[] = [];
   const material = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
   material.customProgramCacheKey = () => variant;
-  const maskCheck = isOrig
-    ? 'if (uHover < 0.5 || distance(gl_FragCoord.xy, uPointer) > uRadius) discard;'
-    : 'if (uHover > 0.5 && distance(gl_FragCoord.xy, uPointer) <= uRadius) discard;';
+  const maskCheck = isOrig ? 'if (!inAsciiLens()) discard;' : 'if (inAsciiLens()) discard;';
   material.onBeforeCompile = shader => {
     shader.uniforms.uPointer = uniforms.uPointer;
     shader.uniforms.uRadius = uniforms.uRadius;
     shader.uniforms.uHover = uniforms.uHover;
+    shader.uniforms.uCell = uniforms.uCell;
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         uniform vec2 uPointer;
         uniform float uRadius;
-        uniform float uHover;`,
+        uniform float uHover;
+        uniform float uCell;
+        bool inAsciiLens() {
+          if (uHover < 0.5) return false;
+          vec2 cellCoord = floor(gl_FragCoord.xy / uCell);
+          vec2 cellCenter = (cellCoord + 0.5) * uCell;
+          float dist = distance(cellCenter, uPointer);
+          if (dist > uRadius) return false;
+          float edge = clamp((dist - uRadius * 0.65) / (uRadius * 0.35), 0.0, 1.0);
+          float noise = fract(sin(dot(cellCoord, vec2(12.9898, 78.233))) * 43758.5453);
+          return noise >= edge * 0.85;
+        }`,
       )
       .replace(
         '#include <opaque_fragment>',
@@ -92,6 +102,7 @@ function initAsciiProfile(): void {
     uPointer: { value: new THREE.Vector2(-10000, -10000) },
     uRadius: { value: LENS_RADIUS as number },
     uHover: { value: 0 },
+    uCell: { value: 6 },
   };
   let renderer: THREE.WebGLRenderer | undefined;
   let mono: GlyphScene | undefined;
@@ -119,7 +130,9 @@ function initAsciiProfile(): void {
     const { width, height } = panel.getBoundingClientRect();
     if (width < 1 || height < 1 || !camera || !renderer) return;
     renderer.setSize(width, height, false);
-    uniforms.uRadius.value = LENS_RADIUS * renderer.getPixelRatio();
+    const ratio = renderer.getPixelRatio();
+    uniforms.uRadius.value = LENS_RADIUS * ratio;
+    uniforms.uCell.value = 6 * ratio;
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     scheduleRender();
