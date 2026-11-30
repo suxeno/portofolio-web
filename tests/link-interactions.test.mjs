@@ -20,6 +20,7 @@ test('social highlight and experience scale respond to hover without layout shif
   for (const selector of ['.writing-more a', '#certificates .document-copy a', 'footer > a']) {
    const existing=page.locator(selector).first();
    assert.equal(await existing.evaluate(e=>getComputedStyle(e).textDecorationLine),'underline',selector);
+   await existing.evaluate(e=>e.scrollIntoView({block:'end'}));
    await existing.hover(); await page.waitForTimeout(400);
    assert.equal(await existing.evaluate(e=>getComputedStyle(e,'::after').transform),'matrix(1, 0, 0, 1, 0, 0)',selector);
   }

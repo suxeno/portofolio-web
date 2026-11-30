@@ -24,11 +24,29 @@ if (section && frame && content) {
       if (clear < content.offsetWidth) revealContent();
       else hideContent();
     };
-    hideContent();
-    gsap.set(content, { autoAlpha: 1, clipPath: 'inset(0 0 0 100%)' });
+    const resetToNatural = () => {
+      revealContent();
+      gsap.set([frame, content], { clearProps: 'transform,opacity,visibility,clip-path' });
+    };
     const timeline = gsap.timeline({
-      scrollTrigger: { trigger: section, start: 'top top', end: '+=120%', pin: true, scrub: 0.4, invalidateOnRefresh: true },
+      scrollTrigger: {
+        trigger: section,
+        start: 'top 1px',
+        end: '+=120%',
+        pin: true,
+        scrub: 0.4,
+        invalidateOnRefresh: true,
+        onEnter: () => {
+          hideContent();
+          content.style.clipPath = 'inset(0 0 0 100%)';
+        },
+        onLeaveBack: resetToNatural,
+        onRefresh: (self) => {
+          if (!self.isActive && self.progress === 0) resetToNatural();
+        },
+      },
       onUpdate: () => {
+        if (!timeline.scrollTrigger?.isActive) return;
         if (timeline.time() <= 0.4) {
           hideContent();
           content.style.clipPath = 'inset(0 0 0 100%)';
@@ -45,9 +63,10 @@ if (section && frame && content) {
         return section.offsetHeight / 2 - (column.offsetTop + frame.offsetTop + frame.offsetHeight / 2);
       },
     };
-    timeline.fromTo(frame, { ...centered, scale: () => Math.min(section.offsetWidth / frame.offsetWidth, section.offsetHeight / frame.offsetHeight) }, { scale: 1, duration: 0.4 })
+    timeline.fromTo(frame, { ...centered, scale: () => Math.min(section.offsetWidth / frame.offsetWidth, section.offsetHeight / frame.offsetHeight) }, { scale: 1, duration: 0.4, immediateRender: false })
       .to(frame, { x: 0, y: 0, duration: 1 });
     timeline.to(content, { clipPath: 'inset(0 0 0 0px)', duration: 0.25 }, '+=0');
-    return () => { timeline.scrollTrigger?.kill(); timeline.kill(); gsap.set([frame, content], { clearProps: 'transform,opacity,visibility,clip-path' }); revealContent(); };
+    if (!timeline.scrollTrigger?.isActive && timeline.scrollTrigger?.progress === 0) resetToNatural();
+    return () => { timeline.scrollTrigger?.kill(); timeline.kill(); resetToNatural(); };
   });
 }
