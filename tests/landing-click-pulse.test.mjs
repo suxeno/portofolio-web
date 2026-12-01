@@ -17,15 +17,17 @@ after(async () => {
   try { await browser?.close(); } finally { await fixture?.dispose(); }
 });
 
+const CELL = 20;
+
 async function sampleRegion(page, left, top, width, height) {
-  return page.locator('.pointer-trail').evaluate((c, { left, top, width, height }) => {
+  return page.locator('.pointer-trail').evaluate((c, { left, top, width, height, cell }) => {
     const ctx = c.getContext('2d');
     const w = Math.min(width, Math.max(0, c.width - left));
     const h = Math.min(height, Math.max(0, c.height - top));
-    if (w <= 0 || h <= 0) return { pixels: 0, alpha: 0, cells: [], colorsOk: true, outlineOnly: true };
+    if (w <= 0 || h <= 0) return { pixels: 0, alpha: 0, maxAlpha: 0, cells: [], colorsOk: true, glyphLike: true };
     const { data } = ctx.getImageData(left, top, w, h);
     const cellSet = new Set();
-    let pixels = 0, alpha = 0, colorsOk = true;
+    let pixels = 0, alpha = 0, maxAlpha = 0, colorsOk = true;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = (y * w + x) * 4;
@@ -33,28 +35,34 @@ async function sampleRegion(page, left, top, width, height) {
         if (a > 0) {
           pixels++;
           alpha += a;
-          const r = data[i], g = data[i + 1], b = data[i + 2];
-          if (Math.abs(r - 245) > 5 || Math.abs(g - 245) > 5 || Math.abs(b - 240) > 5) colorsOk = false;
-          cellSet.add(`${Math.floor((x + left) / 32)}:${Math.floor((y + top) / 32)}`);
+          if (a > maxAlpha) maxAlpha = a;
+          if (a >= 40) {
+            const r = data[i], g = data[i + 1], b = data[i + 2];
+            if (Math.abs(r - 245) > 12 || Math.abs(g - 245) > 12 || Math.abs(b - 240) > 12) colorsOk = false;
+          }
+          cellSet.add(`${Math.floor((x + left) / cell)}:${Math.floor((y + top) / cell)}`);
         }
       }
     }
-    // Check that every painted cell has transparent interior (4..28 in local 32px coords).
-    let outlineOnly = true;
+    // Every painted cell must look like a rendered glyph (both inked and transparent pixels inside the cell, not a solid block).
+    let glyphLike = true;
     for (const key of cellSet) {
       const [cx, cy] = key.split(':').map(Number);
-      const x0 = cx * 32 - left, y0 = cy * 32 - top;
-      for (let ly = 5; ly < 27; ly++) {
-        for (let lx = 5; lx < 27; lx++) {
+      const x0 = cx * cell - left, y0 = cy * cell - top;
+      let cellInk = 0, cellClear = 0;
+      for (let ly = 2; ly < cell - 2; ly++) {
+        for (let lx = 2; lx < cell - 2; lx++) {
           const px = x0 + lx, py = y0 + ly;
           if (px >= 0 && px < w && py >= 0 && py < h) {
-            if (data[(py * w + px) * 4 + 3] !== 0) outlineOnly = false;
+            if (data[(py * w + px) * 4 + 3] > 0) cellInk++;
+            else cellClear++;
           }
         }
       }
+      if (cellInk === 0 || cellClear === 0) glyphLike = false;
     }
-    return { pixels, alpha, cells: [...cellSet], colorsOk, outlineOnly };
-  }, { left, top, width, height });
+    return { pixels, alpha, maxAlpha, cells: [...cellSet], colorsOk, glyphLike };
+  }, { left, top, width, height, cell: CELL });
 }
 
 async function totalCanvasPixels(page) {
@@ -73,57 +81,58 @@ async function clickWithoutTrail(page, x, y) {
   await page.mouse.up();
 }
 
-test('background click blooms two-beat grid-aligned outlined squares with transparent centers and settles', async () => {
+test('background click blooms expanding monochrome ASCII glyph ripple with ~0.9 peak alpha and settles', async () => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   try {
     await page.goto(fixture.url);
     await page.locator('.boot').waitFor({ state: 'detached' });
     const clockStart = Date.parse('2026-01-01T00:00:00Z');
     await page.clock.install({ time: clockStart });
-    await page.clock.pauseAt(clockStart + 1000);
+    await page.clock.pauseAt(clockStart + 10000);
 
-    // Click in left background gutter at (48, 400) -> cell (1, 12)
+    // Click in left background gutter at (48, 400) -> cell (2, 20)
     await clickWithoutTrail(page, 48, 400);
     await page.clock.runFor(24);
     const beat1Start = await sampleRegion(page, 0, 320, 160, 160);
-    assert.ok(beat1Start.pixels > 0, 'click must paint pixels on canvas');
-    assert.ok(beat1Start.cells.includes('1:12'), `center cell 1:12 must be painted: ${JSON.stringify(beat1Start.cells)}`);
+    assert.ok(beat1Start.pixels > 0, 'click must paint glyph pixels on canvas');
+    assert.ok(beat1Start.cells.includes('2:20'), `center cell 2:20 must be painted: ${JSON.stringify(beat1Start.cells)}`);
     assert.equal(beat1Start.colorsOk, true, 'painted pixels must be #f5f5f0');
-    assert.equal(beat1Start.outlineOnly, true, 'squares must have transparent centers');
+    assert.equal(beat1Start.glyphLike, true, 'cells must render ASCII glyphs rather than solid blocks');
+    assert.ok(beat1Start.maxAlpha >= 195 && beat1Start.maxAlpha <= 236, `peak glyph alpha must be ~0.9 (got ${beat1Start.maxAlpha}/255)`);
 
-    // Advance so primary wave expands to ring 1+
-    await page.clock.runFor(90);
-    const expanded = await sampleRegion(page, 0, 256, 256, 288);
-    assert.ok(expanded.cells.length >= 5, `pulse must expand to neighboring grid cells: ${JSON.stringify(expanded.cells)}`);
-    assert.equal(expanded.outlineOnly, true, 'expanded squares must keep transparent centers');
-
-    // Advance into second beat (echo wave) and verify bounded spread
+    // Advance so primary wavefront expands outward
     await page.clock.runFor(140);
-    const beat2 = await sampleRegion(page, 0, 224, 320, 352);
-    assert.ok(beat2.pixels > 0, 'two-beat echo should still be visible');
-    assert.equal(beat2.outlineOnly, true);
+    const expanded = await sampleRegion(page, 0, 260, 220, 280);
+    assert.ok(expanded.cells.length >= 12, `ripple must expand to neighboring grid cells: ${JSON.stringify(expanded.cells.length)}`);
+    assert.equal(expanded.glyphLike, true, 'expanded cells must render glyphs');
+
+    // Advance into echo wave and verify bounded spread
+    await page.clock.runFor(160);
+    const beat2 = await sampleRegion(page, 0, 240, 260, 320);
+    assert.ok(beat2.pixels > 0, 'expanding ripple echo should still be visible');
+    assert.equal(beat2.glyphLike, true);
     // Far outside bounded radius should remain unpainted
     const far = await sampleRegion(page, 640, 400, 128, 128);
-    assert.equal(far.pixels, 0, 'pulse spread must be bounded');
+    assert.equal(far.pixels, 0, 'ripple spread must be bounded');
 
     // Advance past full lifetime and verify complete settle
-    await page.clock.runFor(1000);
-    assert.equal(await totalCanvasPixels(page), 0, 'pulse must fade out and clear canvas completely');
+    await page.clock.runFor(900);
+    assert.equal(await totalCanvasPixels(page), 0, 'ripple must fade out and clear canvas completely');
   } finally {
     await page.close();
   }
 });
 
-test('background click preserves normal pointer move-trail behavior', async () => {
+test('background click preserves normal pointer move-trail ASCII wake behavior', async () => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   try {
     await page.goto(fixture.url);
     await page.locator('.boot').waitFor({ state: 'detached' });
     const clockStart = Date.parse('2026-01-01T00:00:00Z');
     await page.clock.install({ time: clockStart });
-    await page.clock.pauseAt(clockStart + 1000);
+    await page.clock.pauseAt(clockStart + 10000);
 
-    // Trigger a click pulse first, then move pointer
+    // Trigger a click ripple first, then move pointer
     await page.mouse.click(48, 400);
     await page.clock.runFor(32);
     await page.mouse.move(280, 200);
@@ -131,10 +140,12 @@ test('background click preserves normal pointer move-trail behavior', async () =
     await page.clock.runFor(32);
 
     const trailSample = await sampleRegion(page, 240, 150, 320, 190);
-    assert.ok(trailSample.cells.length >= 10, `move trail must still paint broad cells: ${trailSample.cells.length}`);
-    assert.equal(trailSample.outlineOnly, true);
+    assert.ok(trailSample.cells.length >= 12, `move wake must paint trailing glyph cells: ${trailSample.cells.length}`);
+    assert.equal(trailSample.glyphLike, true);
+    assert.equal(trailSample.colorsOk, true);
+    assert.ok(trailSample.maxAlpha >= 195 && trailSample.maxAlpha <= 236, `move wake peak alpha must be ~0.9 (got ${trailSample.maxAlpha}/255)`);
     await page.clock.runFor(1200);
-    assert.equal(await totalCanvasPixels(page), 0, 'both trail and pulse settle to zero');
+    assert.equal(await totalCanvasPixels(page), 0, 'both wake and ripple settle to zero');
   } finally {
     await page.close();
   }
@@ -155,7 +166,7 @@ test('blocked targets and drags do not pulse while layout whitespace does withou
 
     const clockStart = Date.parse('2026-01-01T00:00:00Z');
     await page.clock.install({ time: clockStart });
-    await page.clock.pauseAt(clockStart + 1000);
+    await page.clock.pauseAt(clockStart + 10000);
 
     const clickAndCheckZero = async (locator, label) => {
       const box = await locator.boundingBox();
@@ -221,7 +232,7 @@ test('reduced motion and pause suppress click pulse and clear active pulses', as
     await page.locator('.boot').waitFor({ state: 'detached' });
     const clockStart = Date.parse('2026-01-01T00:00:00Z');
     await page.clock.install({ time: clockStart });
-    await page.clock.pauseAt(clockStart + 1000);
+    await page.clock.pauseAt(clockStart + 10000);
 
     await clickWithoutTrail(page, 48, 400);
     await page.clock.runFor(32);
@@ -283,7 +294,7 @@ test('mobile touch tap triggers click pulse without enabling move trail', async 
     await page.locator('.boot').waitFor({ state: 'detached' });
     const clockStart = Date.parse('2026-01-01T00:00:00Z');
     await page.clock.install({ time: clockStart });
-    await page.clock.pauseAt(clockStart + 1000);
+    await page.clock.pauseAt(clockStart + 10000);
 
     // Tap layout whitespace in #writing
     const ws = await page.locator('#writing').evaluate(el => {
@@ -295,7 +306,7 @@ test('mobile touch tap triggers click pulse without enabling move trail', async 
     await page.clock.runFor(32);
     const tapped = await sampleRegion(page, Math.max(0, ws.x - 64), Math.max(0, ws.y - 64), 128, 128);
     assert.ok(tapped.pixels > 0, 'mobile tap on background whitespace must paint pulse');
-    assert.equal(tapped.outlineOnly, true);
+    assert.equal(tapped.glyphLike, true);
 
     await page.clock.runFor(1000);
     assert.equal(await totalCanvasPixels(page), 0);
@@ -319,14 +330,14 @@ test('trail expiry clears previous during active click wave and non-primary pen 
     await page.locator('.boot').waitFor({ state: 'detached' });
     const clockStart = Date.parse('2026-01-01T00:00:00Z');
     await page.clock.install({ time: clockStart });
-    await page.clock.pauseAt(clockStart + 1000);
+    await page.clock.pauseAt(clockStart + 10000);
 
-    // Start a click pulse at (48, 400), move briefly at (80, 400), then wait past 480ms trail fade while pulse is still active (< 686ms)
+    // Start a click pulse at (48, 400), move briefly at (80, 400), then wait past 420ms wake fade while pulse is still active (< 760ms)
     await clickWithoutTrail(page, 48, 400);
     await page.mouse.move(80, 400);
-    await page.clock.runFor(520);
+    await page.clock.runFor(460);
     const activePulse = await sampleRegion(page, 0, 224, 224, 352);
-    assert.ok(activePulse.pixels > 0, 'click wave must still be active at 520ms');
+    assert.ok(activePulse.pixels > 0, 'click wave must still be active at 460ms');
 
     // Next move across screen must NOT interpolate from the expired trail
     await page.mouse.move(640, 400);
@@ -364,14 +375,14 @@ test('trail expiry clears previous during active click wave and non-primary pen 
   }
 });
 
-test('blank hero gutters, gaps, and decorative motion-panel pulse on desktop and mobile while hero controls and content do not', async () => {
+test('blank hero space and the desktop portrait pulse while hero controls and content do not', async () => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   try {
     await page.goto(fixture.url);
     await page.locator('.boot').waitFor({ state: 'detached' });
     const clockStart = Date.parse('2026-01-01T00:00:00Z');
     await page.clock.install({ time: clockStart });
-    await page.clock.pauseAt(clockStart + 1000);
+    await page.clock.pauseAt(clockStart + 10000);
 
     const desktopCoords = await page.evaluate(() => {
       const hero = document.querySelector('.hero').getBoundingClientRect();
@@ -390,7 +401,7 @@ test('blank hero gutters, gaps, and decorative motion-panel pulse on desktop and
       await page.clock.runFor(32);
       const sample = await sampleRegion(page, Math.max(0, pt.x - 48), Math.max(0, pt.y - 48), 96, 96);
       assert.ok(sample.pixels > 0, `desktop hero ${label} at (${pt.x}, ${pt.y}) must pulse`);
-      assert.equal(sample.outlineOnly, true, `desktop hero ${label} pulse must be outline-only`);
+      assert.equal(sample.glyphLike, true, `desktop hero ${label} pulse must render ASCII glyphs`);
       await page.clock.runFor(1000);
       assert.equal(await totalCanvasPixels(page), 0);
     }
@@ -430,11 +441,10 @@ test('blank hero gutters, gaps, and decorative motion-panel pulse on desktop and
 
     const mobileCoords = await mobilePage.evaluate(() => {
       const hero = document.querySelector('.hero').getBoundingClientRect();
-      const panel = document.querySelector('.motion-panel').getBoundingClientRect();
+      const shell = document.querySelector('.terminal-shell').getBoundingClientRect();
       return {
         topPad: { x: Math.round(hero.left + 80), y: Math.round(hero.top + 20) },
-        abovePanelGap: { x: Math.round(panel.left + panel.width / 2), y: Math.round(panel.top - 15) },
-        panelCenter: { x: Math.round(panel.left + panel.width / 2), y: Math.round(panel.top + panel.height / 2) },
+        bottomPad: { x: Math.round(hero.left + 80), y: Math.round((shell.bottom + hero.bottom) / 2) },
       };
     });
 
@@ -443,7 +453,7 @@ test('blank hero gutters, gaps, and decorative motion-panel pulse on desktop and
       await mobilePage.clock.runFor(32);
       const sample = await sampleRegion(mobilePage, Math.max(0, pt.x - 48), Math.max(0, pt.y - 48), 96, 96);
       assert.ok(sample.pixels > 0, `mobile hero ${label} at (${pt.x}, ${pt.y}) must pulse`);
-      assert.equal(sample.outlineOnly, true);
+      assert.equal(sample.glyphLike, true);
       await mobilePage.clock.runFor(1000);
       assert.equal(await totalCanvasPixels(mobilePage), 0);
     }
@@ -463,5 +473,87 @@ test('blank hero gutters, gaps, and decorative motion-panel pulse on desktop and
     }
   } finally {
     await context.close();
+  }
+});
+
+test('regression: renders density-mapped printable ASCII glyphs (~0.9 peak alpha) and clears on resize/idle without outline squares', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await page.addInitScript(() => {
+      const log = { fillText: [], strokeRectCount: 0 };
+      window.__asciiWaveLog = log;
+      const origFillText = CanvasRenderingContext2D.prototype.fillText;
+      const origStrokeRect = CanvasRenderingContext2D.prototype.strokeRect;
+      CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...rest) {
+        if (this.canvas?.classList?.contains('pointer-trail')) {
+          log.fillText.push({ text: String(text), alpha: this.globalAlpha, x, y });
+        }
+        return origFillText.call(this, text, x, y, ...rest);
+      };
+      CanvasRenderingContext2D.prototype.strokeRect = function (...args) {
+        if (this.canvas?.classList?.contains('pointer-trail')) {
+          log.strokeRectCount++;
+        }
+        return origStrokeRect.apply(this, args);
+      };
+    });
+
+    await page.goto(fixture.url);
+    await page.locator('.boot').waitFor({ state: 'detached' });
+    const clockStart = Date.parse('2026-01-01T00:00:00Z');
+    await page.clock.install({ time: clockStart });
+    await page.clock.pauseAt(clockStart + 10000);
+
+    // Mouse wake
+    await page.mouse.move(100, 300);
+    await page.mouse.move(260, 360, { steps: 10 });
+    await page.clock.runFor(32);
+
+    const wakeLog = await page.evaluate(() => {
+      const out = { ...window.__asciiWaveLog, fillText: [...window.__asciiWaveLog.fillText] };
+      window.__asciiWaveLog.fillText.length = 0;
+      return out;
+    });
+    assert.equal(wakeLog.strokeRectCount, 0, 'outline squares must not be drawn');
+    assert.ok(wakeLog.fillText.length > 0, 'mouse wake must render ASCII glyphs via fillText');
+    const wakeGlyphs = new Set(wakeLog.fillText.map(entry => entry.text));
+    assert.ok(wakeGlyphs.size >= 3, `mouse wake must map density across multiple glyphs, got: ${JSON.stringify([...wakeGlyphs])}`);
+    for (const entry of wakeLog.fillText) {
+      assert.match(entry.text, /^[.:~=+*%#@-]$/, `unexpected glyph: ${JSON.stringify(entry.text)}`);
+    }
+    const wakeMaxAlpha = Math.max(...wakeLog.fillText.map(entry => entry.alpha));
+    assert.ok(wakeMaxAlpha >= 0.8 && wakeMaxAlpha <= 0.91, `wake peak alpha should be ~0.9 (got ${wakeMaxAlpha})`);
+
+    // Settle wake completely and verify RAF stops (no further fillText calls)
+    await page.clock.runFor(600);
+    assert.equal(await totalCanvasPixels(page), 0);
+    await page.evaluate(() => { window.__asciiWaveLog.fillText.length = 0; });
+    await page.clock.runFor(200);
+    const idleCalls = await page.evaluate(() => window.__asciiWaveLog.fillText.length);
+    assert.equal(idleCalls, 0, 'RAF must stop when idle');
+
+    // Click ripple
+    await clickWithoutTrail(page, 48, 400);
+    await page.clock.runFor(48);
+    const clickLog = await page.evaluate(() => {
+      const out = [...window.__asciiWaveLog.fillText];
+      window.__asciiWaveLog.fillText.length = 0;
+      return out;
+    });
+    assert.ok(clickLog.length > 0, 'click ripple must render ASCII glyphs');
+    const clickGlyphs = new Set(clickLog.map(entry => entry.text));
+    assert.ok(clickGlyphs.size >= 3, `click ripple must map density across multiple glyphs, got: ${JSON.stringify([...clickGlyphs])}`);
+    const clickMaxAlpha = Math.max(...clickLog.map(entry => entry.alpha));
+    assert.ok(clickMaxAlpha >= 0.8 && clickMaxAlpha <= 0.91, `click ripple peak alpha should be ~0.9 (got ${clickMaxAlpha})`);
+
+    // Resize clears active glyphs and stops RAF
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.clock.runFor(32);
+    assert.equal(await totalCanvasPixels(page), 0, 'resize must clear active glyphs');
+    await page.evaluate(() => { window.__asciiWaveLog.fillText.length = 0; });
+    await page.clock.runFor(200);
+    assert.equal(await page.evaluate(() => window.__asciiWaveLog.fillText.length), 0, 'RAF must remain stopped after resize clear');
+  } finally {
+    await page.close();
   }
 });

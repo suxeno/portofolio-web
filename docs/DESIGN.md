@@ -40,11 +40,11 @@ The charcoal ground supports near-white primary text and softer secondary inform
 
 ## Typography
 
-Pixelta is reserved for the ARVIN display and boot glyph. JetBrains Mono is the primary text face. Section headings scale fluidly, while dates and labels are deliberately smaller; no canvas should contain essential text.
+Pixelta is reserved for the ARVIN display and boot glyph. JetBrains Mono is the primary text face. On phones, ARVIN remains substantially larger than the role and body text, with room for its adjacent pause control. Section headings scale fluidly, while dates and labels are deliberately smaller; no canvas should contain essential text.
 
 ## Layout
 
-The landing content is capped at 1312px with 64px desktop gutters; at widths up to 899px it uses 20px gutters. On compact screens, Writing and Achievements place their artwork in a left-aligned row above the heading and list; desktop compositions remain distinct. Editorial sections begin with rules. Experience uses a connected chronological path, with date, role and organization in columns on wide screens and stacked on narrow screens; achievement row rules end at the list column, clear of the illustration. Project cards use a manually controlled horizontal slider with a 32px gap; descriptions are left aligned.
+The landing content is capped at 1312px with 64px desktop gutters; at widths up to 899px it uses 20px gutters. On compact screens, Achievements keeps its artwork above the heading and list. Writings uses the same arrangement from 601px through 899px, but omits the artwork and its space at 600px and below. Editorial sections begin with rules, except Writings omits both its top rule and any section separator immediately following it. Experience uses a connected chronological path, with date, role and organization in columns on wide screens and stacked on narrow screens; achievement row rules end at the list column, clear of the illustration. Project cards use a manually controlled horizontal slider with a 32px gap; descriptions are left aligned.
 
 ## Elevation & Depth
 
@@ -57,13 +57,13 @@ Rectilinear lines and square-edged controls echo the terminal. Pixel forms belon
 ## Components
 
 - **Terminal:** optional command input with bounded output, alongside native links. Keep the command prompt and result readable and preserve keyboard interaction.
-- **Editorial content:** the homepage shows at most three most recent writings; a native archive lists all source records. Undated drafts retain source order. Experience is a connected timeline; recognition uses list-column ruled rows.
-- **Dither artwork:** ASCII profile artwork in the hero renders the monochrome Three.js profile and tints glyphs blood red inside a compact cursor-radius hover mask; its GPU work is bounded to the visible hero and pauses with global pause or reduced motion. Original decorative one-bit section canvases depict a hand and page, modules, milestones, a trophy with confetti and an envelope.
+- **Editorial content:** the homepage shows at most three most recent writings; a native archive lists all source records. Undated drafts retain source order. On the first eligible desktop pass (≥900×700, motion allowed), Writings runs a GSAP ScrollTrigger reveal and then settles into normal layout on return without altering the handwriting video loop or static poster/fallback. Experience is a connected timeline; recognition uses list-column ruled rows.
+- **Dither artwork & pointer field:** Above 600px, hero artwork renders the monochrome Three.js profile and tints glyphs blood red inside a compact cursor-radius hover mask. The portrait is omitted on phones; on wider screens its GPU work is bounded to the visible hero and pauses with global pause or reduced motion. Landing background pointer wake (fine pointers) and click/tap ripples render monochrome ASCII glyphs (`#f5f5f0`, ~90% peak glyph alpha) and clear/pause on global pause or reduced motion.
 - **Tools:** three alternating monochrome logo marquees, with a static icon-and-label list when JavaScript or motion is unavailable.
 - **Credentials:** a document folio after Achievements with links to recipient-specific badges. Source certificate images are still missing in the current review draft; placeholder panels must not be mistaken for certificates.
-- **Contact:** the collaboration question is the section heading; one direct email action leads secondary social links. The footer omits the former README block; the terminal can still display its README text.
+- **Contact:** the collaboration question is the section heading; one direct `mailto:` CTA (wiping to the dark page surface `#171717` on hover/focus with a visible `#f5f5f0` keyboard focus outline) leads horizontally padded secondary social links. The footer omits the former README block; the terminal can still display its README text.
 - **Project slider:** native overflow with previous/next buttons; project descriptions remain visible, left aligned and full width.
-- **Navigation:** labeled links, visible focus treatment and a skip link.
+- **Navigation:** labeled links, visible focus treatment and a skip link. At 600px and below, footer section links occupy two columns in reading order, with the wordmark and back-to-top link outside the grid.
 - **Loader:** protected existing visual and behavior; do not change its styling or timing during visual refinements.
 
 ## Do's and Don'ts

@@ -36,6 +36,21 @@ import { latestWriting } from "../writing-order.mjs";
   <title>{settings?.title ?? 'Arvinanto Bahtiar — Data Engineer'}</title>
   {settings && <SocialMetadata title={settings.title} description={settings.description} image={settings.socialImage} />}
   <link rel="icon" href="data:," />
+  <style is:inline>
+    @media (min-width: 900px) and (min-height: 700px) and (prefers-reduced-motion: no-preference) {
+      html[data-writing-pending] #writing > div:last-child { visibility: hidden; }
+    }
+  </style>
+  <script is:inline>
+    // Cover the gap before the deferred reveal module, without hiding the no-JS page.
+    if (matchMedia('(min-width: 900px) and (min-height: 700px) and (prefers-reduced-motion: no-preference)').matches &&
+        (!location.hash || location.hash === '#top') &&
+        performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') {
+      const root = document.documentElement;
+      root.dataset.writingPending = '';
+      setTimeout(() => delete root.dataset.writingPending, 2500);
+    }
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>

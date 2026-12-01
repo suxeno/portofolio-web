@@ -3,6 +3,11 @@
   inherits: false;
   initial-value: 0%;
 }
+@property --contact-sweep {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 0%;
+}
 
 .social-highlight {
   --link-sweep: 0%;
@@ -17,6 +22,27 @@
 }
 .social-highlight:hover, .social-highlight:focus-visible { --link-sweep: 100%; }
 .contact-links a.social-highlight:hover, .contact-links a.social-highlight:focus-visible { text-decoration: none; }
+/* The CTA wipes to the dark page surface; text switches with the wipe edge so
+   foreground and background never pass through a low-contrast midpoint. */
+.contact-links a[href^="mailto:"] {
+  --contact-sweep: 0%;
+  position: relative;
+  color: #f5f5f0;
+  background-image: linear-gradient(to right, #f5f5f0 0 var(--contact-sweep), #171717 var(--contact-sweep) 100%), linear-gradient(to right, #171717 0 var(--contact-sweep), #f5f5f0 var(--contact-sweep) 100%);
+  background-clip: text, padding-box;
+  -webkit-background-clip: text, padding-box;
+  -webkit-text-fill-color: transparent;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  outline: 1px solid transparent;
+  outline-offset: 3px;
+  transition: --contact-sweep 240ms ease-out, outline-color 240ms ease-out;
+}
+.contact-links a[href^="mailto:"]:is(:hover, :focus-visible) {
+  --contact-sweep: 100%;
+  outline-color: #f5f5f0;
+}
+.contact-links a[href^="mailto:"]:focus-visible { outline: 2px solid #f5f5f0; outline-offset: 3px; }
 .hero .terminal-list a {
   background: linear-gradient(currentColor, currentColor) left calc(50% + .8em) / 0 1px no-repeat;
   transition: background-size 250ms ease-out;
@@ -45,6 +71,11 @@ footer nav a {
 /* Footer anchors have a tall touch target; align the sweep with its text. */
 footer nav a:is(footer nav a) { background-position: left calc(50% + .8em); }
 footer nav a:is(:hover, :focus-visible) { background-size: 100% 1px; }
+footer nav a[hidden] { display:none; }
+@media(max-width:600px) {
+  footer nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 20px; width:100%; }
+  footer nav a { min-width:0; }
+}
 #writing .writing-link:hover strong { text-decoration: none; }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   :is(#experience, #writing) .entry { transition: scale 250ms ease-out; transform-origin: center; }
@@ -53,8 +84,10 @@ footer nav a:is(:hover, :focus-visible) { background-size: 100% 1px; }
 }
 .title-paused footer nav a { transition: none; }
 .title-paused .social-highlight, .title-paused .hero .terminal-list a { transition: none; }
+.title-paused .contact-links a[href^="mailto:"] { transition: none; }
 .title-paused :is(.writing-more a, #certificates .document-copy a, footer > a)::after { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   .social-highlight, .hero .terminal-list a, footer nav a { transition: none; }
+  .contact-links a[href^="mailto:"] { transition: none; }
   :is(.writing-more a, #certificates .document-copy a, footer > a)::after { transition: none; }
 }

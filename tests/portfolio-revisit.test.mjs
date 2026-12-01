@@ -38,7 +38,7 @@ test('desktop header, artwork and pointer trail respect motion preferences', asy
     assert.ok(layout.shellGap>=-1,`terminal shell sits below motion panel: ${JSON.stringify(layout)}`);
     assert.ok(layout.canvasWidth>200 && layout.canvasHeight>200,`canvas renders with non-zero dimensions: ${JSON.stringify(layout)}`);
     assert.ok(Math.abs(layout.dividerGap)<0.1,`terminal divider stays full-width: ${JSON.stringify(layout)}`);
-    // Freeze browser time so slow canvas readbacks cannot consume the 480 ms wake.
+    // Freeze browser time so slow readbacks cannot consume the ASCII wake.
     const clockStart = Date.parse('2026-01-01T00:00:00Z');
     await page.clock.install({time:clockStart});
     await page.clock.pauseAt(clockStart + 1000);
@@ -49,21 +49,16 @@ test('desktop header, artwork and pointer trail respect motion preferences', asy
       const left=240, top=150;
       const {data,width,height} = c.getContext('2d').getImageData(left,top,320,190);
       const cells=new Set();
-      let pixels=0, minY=height, maxY=-1, alpha=0;
+      let pixels=0, minY=height, maxY=-1, alpha=0, maxAlpha=0;
       for(let y=0;y<height;y++) for(let x=0;x<width;x++) {
         const a=data[(y*width+x)*4+3];
-        if(a) { pixels++; alpha+=a; minY=Math.min(minY,y); maxY=Math.max(maxY,y); cells.add(`${Math.floor((x+left)/32)}:${Math.floor((y+top)/32)}`); }
+        if(a) { pixels++; alpha+=a; maxAlpha=Math.max(maxAlpha,a); minY=Math.min(minY,y); maxY=Math.max(maxY,y); cells.add(`${Math.floor((x+left)/20)}:${Math.floor((y+top)/20)}`); }
       }
-      const at=(x,y)=>data[((y-top)*width+x-left)*4+3];
-      // The last pointer lies in the square starting at (512, 256).
-      const edges=[at(514,272),at(542,272),at(528,258),at(528,286)];
-      let interior=0;
-      for(let y=260;y<284;y++) for(let x=516;x<540;x++) interior+=at(x,y);
-      return {pixels, height:maxY-minY, alpha, cells:cells.size, edges, interior};
+      return {pixels, height:maxY-minY, alpha, maxAlpha, cells:cells.size};
     });
     const painted = await sample();
     assert.ok(painted.cells>=10 && painted.height>120, `trail paints broad neighboring cells: ${JSON.stringify(painted)}`);
-    assert.ok(painted.edges.every(Boolean) && painted.interior===0, `trail squares have four painted edges and no fill: ${JSON.stringify(painted)}`);
+    assert.ok(painted.maxAlpha>=175 && painted.maxAlpha<=231, `glyphs are visible without exceeding 90% opacity: ${JSON.stringify(painted)}`);
     await page.clock.runFor(250);
     const fading = await sample();
     assert.ok(fading.alpha>0 && fading.alpha<painted.alpha, `trail visibly fades: ${JSON.stringify({painted,fading})}`);
@@ -96,7 +91,8 @@ test('desktop header, artwork and pointer trail respect motion preferences', asy
 test('certificate reveal is motion-aware and scaled writing rows are not clipped', async () => {
   const page=await browser.newPage({viewport:{width:1280,height:900}});
   try {
-    await page.goto(fixture.url);
+    await page.goto(`${fixture.url}/#writing`);
+    await page.locator('.boot').waitFor({state:'detached'});
     const row=page.locator('#writing .entry').first(); await row.hover();
     assert.equal(await row.evaluate(e=>getComputedStyle(e.parentElement).overflowX),'visible');
     await page.waitForFunction(()=>getComputedStyle(document.querySelector('#writing .entry:hover')).scale==='1.02');
@@ -121,18 +117,65 @@ test('certificate reveal is motion-aware and scaled writing rows are not clipped
   } finally { await page.close(); }
 });
 
-test('mobile artwork fills the available column without overflow', async () => {
-  for (const width of [320,390]) {
-    const page=await browser.newPage({viewport:{width,height:844}});
-    try {
-      await page.goto(fixture.url); await page.locator('.boot').waitFor({state:'detached'});
-      const metrics=await page.locator('.motion-panel').evaluate(e=>({width:e.getBoundingClientRect().width, height:e.getBoundingClientRect().height, parent:e.parentElement.getBoundingClientRect().width, top:e.getBoundingClientRect().top, shellBottom:document.querySelector('.terminal-shell').getBoundingClientRect().bottom, scroll:document.documentElement.scrollWidth, viewport:innerWidth}));
-      assert.ok(metrics.width / metrics.parent >= .85, JSON.stringify(metrics));
-      assert.ok(Math.abs(metrics.width / metrics.height - 1.25) < 0.05, `aspect ratio 5:4: ${JSON.stringify(metrics)}`);
-      assert.ok(metrics.top >= metrics.shellBottom, `mobile panel sits below terminal shell: ${JSON.stringify(metrics)}`);
-      assert.ok(metrics.scroll <= metrics.viewport, JSON.stringify(metrics));
-    } finally { await page.close(); }
-  }
+test('phone hero title and pause target fit while portrait waits for the desktop breakpoint', async () => {
+  const page = await browser.newPage({viewport:{width:320,height:900}});
+  const sceneRequests = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/data/ascii-profile.json' || path === '/fonts/helvetiker_regular.typeface.json') sceneRequests.push(path);
+  });
+  try {
+    await page.goto(fixture.url);
+    await page.locator('.boot').waitFor({state:'detached'});
+    await page.evaluate(() => document.fonts.ready);
+    assert.equal(await page.getByRole('button',{name:'Pause animations'}).count(),1);
+    for (const width of [320,390,495,600]) {
+      if (width !== 320) await page.setViewportSize({width,height:900});
+      const metrics=await page.evaluate(() => {
+        const row=document.querySelector('.hero-title-row'), heading=document.querySelector('#hero-title'), text=document.querySelector('.hero-wordmark-text');
+        const glyphRange=document.createRange(); glyphRange.selectNodeContents(text);
+        const rect=el=>{const {left,right,top,bottom,width,height}=el.getBoundingClientRect();return {left,right,top,bottom,width,height}};
+        const toggle=document.querySelector('.motion-toggle'), panel=document.querySelector('.motion-panel');
+        return {
+          font:parseFloat(getComputedStyle(row).fontSize),
+          role:parseFloat(getComputedStyle(document.querySelector('.role')).fontSize),
+          glyph:rect(glyphRange),
+          heading:rect(heading),
+          toggle:rect(toggle),
+          row:rect(row),
+          hero:rect(document.querySelector('.hero')),
+          panelDisplay:getComputedStyle(panel).display,
+          panel:rect(panel),
+          terminalBottom:document.querySelector('.hero .terminal').getBoundingClientRect().bottom,
+          shellBottom:document.querySelector('.terminal-shell').getBoundingClientRect().bottom,
+          scrollWidth:document.documentElement.scrollWidth,
+          viewport:innerWidth
+        };
+      });
+      assert.ok(metrics.font / metrics.role >= 4.8, `ARVIN remains dominant at ${width}px: ${JSON.stringify(metrics)}`);
+      assert.ok(metrics.glyph.left >= metrics.heading.left && metrics.glyph.right <= metrics.heading.right && metrics.glyph.bottom <= metrics.heading.bottom, `actual title glyphs fit their heading at ${width}px: ${JSON.stringify(metrics)}`);
+      assert.ok(metrics.toggle.width >= 44 && metrics.toggle.height >= 44 && metrics.toggle.left >= metrics.glyph.right + 10, `pause target stays accessible and clear of the glyphs at ${width}px: ${JSON.stringify(metrics)}`);
+      assert.ok(metrics.row.right <= metrics.hero.right && metrics.toggle.right <= metrics.hero.right, `title and pause target fit the hero at ${width}px: ${JSON.stringify(metrics)}`);
+      assert.equal(metrics.panelDisplay,'none');
+      assert.equal(metrics.panel.width,0);
+      assert.equal(metrics.panel.height,0);
+      assert.ok(Math.abs(metrics.terminalBottom-metrics.shellBottom)<1, `portrait leaves no space below the terminal at ${width}px: ${JSON.stringify(metrics)}`);
+      assert.ok(metrics.scrollWidth<=metrics.viewport, `no horizontal overflow at ${width}px: ${JSON.stringify(metrics)}`);
+    }
+    assert.deepEqual(sceneRequests,[],'phone-first loads do not fetch the portrait data or font');
+    await page.setViewportSize({width:601,height:900});
+    await page.waitForSelector('.motion-panel canvas');
+    const desktop=await page.locator('.motion-panel').evaluate(panel=>({display:getComputedStyle(panel).display,width:panel.getBoundingClientRect().width,font:parseFloat(getComputedStyle(document.querySelector('.hero-title-row')).fontSize)}));
+    assert.notEqual(desktop.display,'none');
+    assert.ok(desktop.width>0);
+    assert.ok(Math.abs(desktop.font-601*.12)<.1,'the existing tablet title size resumes above 600px');
+    assert.deepEqual([...new Set(sceneRequests)].sort(),['/data/ascii-profile.json','/fonts/helvetiker_regular.typeface.json'].sort(),'portrait resources load only after crossing above 600px');
+    await page.setViewportSize({width:600,height:900});
+    const phone=await page.evaluate(()=>({display:getComputedStyle(document.querySelector('.motion-panel')).display,width:document.querySelector('.motion-panel').getBoundingClientRect().width,terminalBottom:document.querySelector('.hero .terminal').getBoundingClientRect().bottom,shellBottom:document.querySelector('.terminal-shell').getBoundingClientRect().bottom}));
+    assert.equal(phone.display,'none');
+    assert.equal(phone.width,0);
+    assert.ok(Math.abs(phone.terminalBottom-phone.shellBottom)<1,JSON.stringify(phone));
+  } finally { await page.close(); }
 });
 
 test('hero ASCII Three.js panel renders cleanly and respects no-JS and reduced-motion modes', async () => {
