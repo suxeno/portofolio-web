@@ -17,6 +17,9 @@ test('social highlight and experience scale respond to hover without layout shif
   await directory.hover(); await page.waitForTimeout(400);
   assert.equal(await directory.evaluate(e=>getComputedStyle(e).backgroundSize),'100% 1px');
   await directory.screenshot({path:`${dir}/underline-desktop.png`});
+  // Exercise the underline after navigating directly to Writings, not during the reveal.
+  await page.locator('.site-header nav a[href="#writing"]').click();
+  await page.waitForFunction(() => !document.querySelector('#writing > div:last-child').inert);
   for (const selector of ['.writing-more a', '#certificates .document-copy a', 'footer > a']) {
    const existing=page.locator(selector).first();
    assert.equal(await existing.evaluate(e=>getComputedStyle(e).textDecorationLine),'underline',selector);
@@ -25,6 +28,9 @@ test('social highlight and experience scale respond to hover without layout shif
    assert.equal(await existing.evaluate(e=>getComputedStyle(e,'::after').transform),'matrix(1, 0, 0, 1, 0, 0)',selector);
   }
   const social=page.getByRole('link',{name:'LinkedIn'}); await social.scrollIntoViewIfNeeded();
+  assert.equal(await social.evaluate(e=>getComputedStyle(e).paddingLeft),'18px');
+  assert.equal(await social.evaluate(e=>getComputedStyle(e).paddingRight),'18px');
+  assert.equal(await social.locator('span[aria-hidden="true"]').isVisible(),true);
   assert.equal(await social.evaluate(e=>getComputedStyle(e).getPropertyValue('--link-sweep').trim()),'0%');
   await social.hover(); await page.waitForTimeout(400);
   assert.equal(await social.evaluate(e=>getComputedStyle(e).getPropertyValue('--link-sweep').trim()),'100%');
@@ -61,6 +67,10 @@ test('homepage revision uses faint link baselines and motion-aware writing rows'
    assert.equal(await link.evaluate(e=>getComputedStyle(e).backgroundSize),'100% 1px');
    await page.mouse.move(0,0); await page.waitForTimeout(350);
   }
+  assert.equal(await page.locator('#writing').evaluate(e=>getComputedStyle(e).borderBottomWidth),'0px');
+  assert.equal(await page.locator('#projects').evaluate(e=>getComputedStyle(e).borderTopColor),'rgba(0, 0, 0, 0)');
+  assert.equal(await page.locator('#writing .entry').first().evaluate(e=>getComputedStyle(e).borderBottomWidth),'1px');
+  assert.equal(await page.locator('#experience').evaluate(e=>getComputedStyle(e).borderBottomWidth),'1px');
   const row=page.locator('#writing .entry').first(); await row.hover(); await page.waitForTimeout(400);
   assert.equal(await row.evaluate(e=>getComputedStyle(e).scale),'1.02');
   assert.equal(await row.locator('strong').evaluate(e=>getComputedStyle(e).textDecorationLine),'none');

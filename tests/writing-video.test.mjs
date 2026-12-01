@@ -28,14 +28,14 @@ async function gotoHome(page) {
 }
 
 test('writing video defers playback when near-but-offscreen, wraps naturally in view, and pauses in margin', async () => {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const page = await browser.newPage({ viewport: { width: 768, height: 844 } });
   const webmRequests = [];
   page.on('request', req => { if (req.url().includes('writing-loop.webm')) webmRequests.push(req.url()); });
   try {
     await gotoHome(page);
     await page.waitForTimeout(300);
 
-    // At scrollY=0 on 390x844, #writing is beyond the 120px margin: source must be deferred.
+    // At scrollY=0 on 768x844, #writing is beyond the 120px margin: source must be deferred.
     const farOffscreen = await page.locator('#writing .writing-art-frame').evaluate(frame => {
       const video = frame.querySelector('.writing-video');
       const rect = frame.getBoundingClientRect();
@@ -130,21 +130,40 @@ test('writing video defers playback when near-but-offscreen, wraps naturally in 
 });
 
 test('writing video respects motion controls, visibility, error fallback, no-JS, and geometry', async () => {
-  for (const width of [320, 390, 1280, 1440]) {
-    const page = await browser.newPage({ viewport: { width, height: 844 } });
+  for (const width of [320, 390, 495, 600, 601, 768, 1280, 1440]) {
+    const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: 'reduce' });
     try {
       await gotoHome(page);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `overflow at ${width}`);
-      const box = await page.locator('#writing .writing-art-frame').evaluate(f => f.getBoundingClientRect().toJSON());
-      const heading = await page.locator('#writing h2').boundingBox();
-      if (width < 900) {
-        assert.ok(Math.abs(box.width - heading.width) < 1);
-        assert.ok(Math.abs(box.width / box.height - 1206 / 682) < .05);
-        assert.ok(box.y + box.height <= heading.y);
+      const layout = await page.locator('#writing').evaluate(section => {
+        const art = section.querySelector('.art-column');
+        const frame = section.querySelector('.writing-art-frame');
+        return {
+          artDisplay: getComputedStyle(art).display,
+          art: art.getBoundingClientRect().toJSON(),
+          box: frame.getBoundingClientRect().toJSON(),
+          heading: section.querySelector('h2').getBoundingClientRect().toJSON(),
+          links: [...section.querySelectorAll('.writing-link, .writing-more a')].map(link => link.getClientRects().length > 0),
+        };
+      });
+      if (width <= 600) {
+        assert.equal(layout.artDisplay, 'none', `writing art should be hidden at ${width}px`);
+        assert.equal(layout.art.width, 0);
+        assert.equal(layout.art.height, 0);
+        assert.equal(layout.box.width, 0);
+        assert.equal(layout.box.height, 0);
+        assert.ok(layout.heading.height > 0);
+        assert.ok(layout.links.length > 0, 'article/archive links should remain');
+        assert.ok(layout.links.every(Boolean), 'article/archive links should remain visible');
+        assert.equal(await page.locator('#achievements .achievement-static').isVisible(), true, 'Achievements art should remain visible');
+      } else if (width < 900) {
+        assert.notEqual(layout.artDisplay, 'none');
+        assert.ok(layout.box.width > 0);
+        assert.ok(Math.abs(layout.box.width / layout.box.height - 1206 / 682) < .05);
       } else {
         const more = await page.locator('#writing .writing-more a').boundingBox();
-        assert.ok(Math.abs(box.y - heading.y) < 1);
-        assert.ok(Math.abs(box.y + box.height - more.y - more.height) < 1);
+        assert.ok(Math.abs(layout.box.y - layout.heading.y) < 1);
+        assert.ok(Math.abs(layout.box.y + layout.box.height - more.y - more.height) < 1);
       }
     } finally {
       await page.close();
@@ -194,15 +213,71 @@ test('writing video respects motion controls, visibility, error fallback, no-JS,
     await page.close();
   }
 
-  const noJsPage = await browser.newPage({ viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
+  const noJsPage = await browser.newPage({ viewport: { width: 1280, height: 844 }, javaScriptEnabled: false });
   const noJsWebm = [];
   noJsPage.on('request', req => { if (req.url().includes('writing-loop.webm')) noJsWebm.push(req.url()); });
   try {
     await noJsPage.goto(url);
+    await noJsPage.locator('#writing .writing-poster').scrollIntoViewIfNeeded();
+    await noJsPage.waitForFunction(() => document.querySelector('#writing .writing-poster').naturalWidth > 0);
     assert.equal(await noJsPage.locator('#writing .writing-poster').isVisible(), true);
     assert.equal(await noJsPage.locator('#writing .writing-video').isVisible(), false);
     assert.equal(noJsWebm.length, 0);
+    await noJsPage.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await noJsPage.locator('#writing .art-column').evaluate(el => getComputedStyle(el).display), 'none');
+    assert.equal(await noJsPage.locator('#writing h2').isVisible(), true);
+    assert.equal(await noJsPage.locator('#writing .writing-more a').isVisible(), true);
   } finally {
     await noJsPage.close();
+  }
+});
+test('phone view omits unused writing media through 600px and resumes it after resize', async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const mediaRequests = [];
+  page.on('request', req => {
+    if (req.url().includes('writing-poster.webp') || req.url().includes('writing-loop.webm')) mediaRequests.push(req.url());
+  });
+  try {
+    await gotoHome(page);
+    await page.locator('#writing h2').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    const phone = await page.locator('#writing').evaluate(section => {
+      const art = section.querySelector('.art-column');
+      const video = section.querySelector('.writing-video');
+      const links = [...section.querySelectorAll('.writing-link, .writing-more a')];
+      return {
+        artDisplay: getComputedStyle(art).display,
+        headingVisible: section.querySelector('h2').getClientRects().length > 0,
+        links: links.map(link => link.getClientRects().length > 0),
+        videoSrc: video.getAttribute('src'),
+        paused: video.paused,
+      };
+    });
+    assert.equal(phone.artDisplay, 'none');
+    assert.equal(phone.headingVisible, true);
+    assert.ok(phone.links.length > 0);
+    assert.ok(phone.links.every(Boolean));
+    assert.equal(phone.videoSrc, null);
+    assert.equal(phone.paused, true);
+    assert.deepEqual(mediaRequests, [], 'hidden phone artwork should not request poster or video');
+
+    await page.setViewportSize({ width: 600, height: 844 });
+    assert.equal(await page.locator('#writing .art-column').evaluate(el => getComputedStyle(el).display), 'none');
+    await page.setViewportSize({ width: 601, height: 844 });
+    await page.locator('#writing .writing-art-frame').scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => {
+      const video = document.querySelector('#writing .writing-video');
+      return video && !video.paused && video.currentTime > 0.1;
+    });
+    assert.ok(mediaRequests.some(url => url.includes('writing-loop.webm')));
+
+    await page.setViewportSize({ width: 600, height: 844 });
+    await page.waitForFunction(() => {
+      const art = document.querySelector('#writing .art-column');
+      const video = document.querySelector('#writing .writing-video');
+      return getComputedStyle(art).display === 'none' && video.paused;
+    });
+  } finally {
+    await page.close();
   }
 });

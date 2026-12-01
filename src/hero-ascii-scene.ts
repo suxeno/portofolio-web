@@ -224,4 +224,6 @@ function initAsciiProfile(): void {
     .catch(error => console.warn('ASCII profile could not be initialized.', error));
 }
 
-initAsciiProfile();
+const desktopProfile = matchMedia('(min-width: 601px)');
+if (desktopProfile.matches) initAsciiProfile();
+else desktopProfile.addEventListener('change', () => initAsciiProfile(), { once: true });

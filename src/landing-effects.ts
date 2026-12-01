@@ -5,24 +5,27 @@ const fine = matchMedia('(any-pointer: fine) and (any-hover: hover)');
 const heroPanel = document.querySelector<HTMLElement>('.motion-panel');
 const canvas = document.querySelector<HTMLCanvasElement>('.pointer-trail');
 const ctx = canvas?.getContext('2d');
-const cell = 32;
-const fade = 480;
-const limit = 140;
-const pulseMaxRadius = 3;
-const pulseRingStep = 52;
-const pulseRingFade = 360;
-const pulseBeats = [{ delay: 0, alpha: 0.44 }, { delay: 170, alpha: 0.22 }] as const;
-const pulseDuration = pulseBeats[pulseBeats.length - 1].delay + pulseMaxRadius * pulseRingStep + pulseRingFade;
+const cell = 20;
+const glyphs = '.:-~=+*%#@';
+const peakAlpha = 0.9;
+const minAmp = 0.04;
+const maxCellsPerFrame = 420;
+const wakeFade = 420;
+const wakeLimit = 28;
+const wakeRadius = 2;
+const pulseMaxRadius = 6.5;
+const pulseDuration = 760;
+const pulseEchoDelay = 150;
 const pulseLimit = 8;
 const blockedSelector = [
   '.boot', '#mobile-menu', '.site-header', 'nav', 'footer',
-  '.project-card', '.document', '.tool', '.tools-row', '.slider-controls',
+  '.project-card', '.document', '.writing-art-frame', '.tool', '.tools-row', '.slider-controls',
   '.terminal-shell', '#command-form', 'form', 'a', 'button', 'input',
   'textarea', 'select', 'option', 'label', '[role="button"]', '[role="link"]',
   '[contenteditable="true"]', '.entry-date',
   'h1, h2, h3, h4, h5, h6, p, strong, em, time, img, canvas, svg, li, span, pre, code, blockquote',
 ].join(',');
-const tiles = new Map<string, {x: number; y: number; time: number}>();
+const wake: Array<{x: number; y: number; time: number}> = [];
 const pulses: Array<{x: number; y: number; time: number}> = [];
 let frame = 0;
 let previous: {x: number; y: number} | undefined;
@@ -34,7 +37,7 @@ const hasOverlay = () => Boolean(document.querySelector('.boot, #mobile-menu[ope
 
 function clearTrail() {
   previous = undefined;
-  tiles.clear();
+  wake.length = 0;
   if (!pulses.length) {
     cancelAnimationFrame(frame);
     frame = 0;
@@ -46,7 +49,7 @@ function clear() {
   frame = 0;
   previous = undefined;
   pendingPointer = undefined;
-  tiles.clear();
+  wake.length = 0;
   pulses.length = 0;
   if (canvas) ctx?.clearRect(0, 0, canvas.width, canvas.height);
 }
@@ -65,56 +68,94 @@ function sync() {
   if (!allowed()) clear();
   else if (!fine.matches) clearTrail();
 }
-function strokeCell(gx: number, gy: number) {
-  if (!ctx || !canvas) return;
-  const px = gx * cell, py = gy * cell;
-  if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) return;
-  ctx.strokeRect(px + 2, py + 2, cell - 4, cell - 4);
+function stampField(field: Map<number, number>, cols: number, rows: number, cx: number, cy: number, amp: number) {
+  if (amp < minAmp || cx < 0 || cy < 0 || cx >= cols || cy >= rows) return;
+  const key = cy * cols + cx;
+  const prev = field.get(key) ?? 0;
+  if (amp > prev) field.set(key, Math.min(1, amp));
 }
-function drawPulse(pulse: {x: number; y: number; time: number}, now: number): boolean {
-  const elapsed = now - pulse.time;
-  if (elapsed < 0 || elapsed >= pulseDuration) return false;
-  for (const beat of pulseBeats) {
-    for (let r = 0; r <= pulseMaxRadius; r++) {
-      const age = elapsed - beat.delay - r * pulseRingStep;
-      if (age < 0 || age >= pulseRingFade) continue;
-      const life = 1 - age / pulseRingFade;
-      ctx!.globalAlpha = beat.alpha * life ** 1.5;
-      if (r === 0) {
-        strokeCell(pulse.x, pulse.y);
-        continue;
-      }
-      for (let dx = -r; dx <= r; dx++) {
-        strokeCell(pulse.x + dx, pulse.y - r);
-        strokeCell(pulse.x + dx, pulse.y + r);
-      }
-      for (let dy = -r + 1; dy <= r - 1; dy++) {
-        strokeCell(pulse.x - r, pulse.y + dy);
-        strokeCell(pulse.x + r, pulse.y + dy);
+function accumulateWake(field: Map<number, number>, cols: number, rows: number, now: number) {
+  for (let i = wake.length - 1; i >= 0; i--) {
+    const node = wake[i];
+    const age = now - node.time;
+    if (age < 0 || age >= wakeFade) {
+      if (age >= wakeFade) wake.splice(i, 1);
+      continue;
+    }
+    const life = (1 - age / wakeFade) ** 1.4;
+    for (let dy = -wakeRadius; dy <= wakeRadius; dy++) {
+      for (let dx = -wakeRadius; dx <= wakeRadius; dx++) {
+        const d = Math.hypot(dx, dy);
+        if (d > wakeRadius + 0.35) continue;
+        const wave = 0.72 + 0.28 * Math.cos(d * 2.4 - age * 0.018);
+        const amp = Math.exp(-d * d * 0.6) * wave * life;
+        stampField(field, cols, rows, node.x + dx, node.y + dy, amp);
       }
     }
   }
-  return true;
+}
+function accumulatePulses(field: Map<number, number>, cols: number, rows: number, now: number) {
+  const bound = Math.ceil(pulseMaxRadius) + 1;
+  for (let i = pulses.length - 1; i >= 0; i--) {
+    const pulse = pulses[i];
+    const elapsed = now - pulse.time;
+    if (elapsed < 0 || elapsed >= pulseDuration) {
+      if (elapsed >= pulseDuration) pulses.splice(i, 1);
+      continue;
+    }
+    const progress = elapsed / pulseDuration;
+    const r1 = progress * pulseMaxRadius;
+    const envelope1 = (1 - progress) ** 1.1;
+    const hasEcho = elapsed >= pulseEchoDelay;
+    const echoProgress = hasEcho ? (elapsed - pulseEchoDelay) / (pulseDuration - pulseEchoDelay) : 0;
+    const r2 = echoProgress * (pulseMaxRadius * 0.76);
+    const envelope2 = hasEcho ? 0.58 * ((1 - echoProgress) ** 1.25) : 0;
+
+    for (let dy = -bound; dy <= bound; dy++) {
+      for (let dx = -bound; dx <= bound; dx++) {
+        const d = Math.hypot(dx, dy);
+        if (d > pulseMaxRadius + 1.2) continue;
+        const ring1 = Math.exp(-((d - r1) ** 2) / 1.35) * envelope1;
+        const ring2 = hasEcho ? Math.exp(-((d - r2) ** 2) / 1.0) * envelope2 : 0;
+        const ripple = 0.86 + 0.14 * Math.cos((d - r1) * 2.1);
+        const amp = Math.min(1, Math.max(ring1, ring2) * ripple);
+        stampField(field, cols, rows, pulse.x + dx, pulse.y + dy, amp);
+      }
+    }
+  }
 }
 function draw(now: number) {
   frame = 0;
   if (!ctx || !canvas || !allowed() || hasOverlay()) { clear(); return; }
-  if (!fine.matches) { tiles.clear(); previous = undefined; }
+  if (!fine.matches) { wake.length = 0; previous = undefined; }
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.strokeStyle = '#f5f5f0';
-  ctx.lineWidth = 2;
-  for (const [key, tile] of tiles) {
-    const life = 1 - Math.max(0, now - tile.time) / fade;
-    if (life <= 0) { tiles.delete(key); continue; }
-    ctx.globalAlpha = .38 * life ** 1.5;
-    ctx.strokeRect(tile.x * cell + 2, tile.y * cell + 2, cell - 4, cell - 4);
+
+  const cols = Math.ceil(canvas.width / cell);
+  const rows = Math.ceil(canvas.height / cell);
+  const field = new Map<number, number>();
+  accumulateWake(field, cols, rows, now);
+  accumulatePulses(field, cols, rows, now);
+
+  if (field.size) {
+    ctx.fillStyle = '#f5f5f0';
+    ctx.font = '600 14px JetBrainsMono, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let drawn = 0;
+    for (const [key, amp] of field) {
+      if (drawn >= maxCellsPerFrame) break;
+      const cx = key % cols;
+      const cy = Math.floor(key / cols);
+      const glyph = glyphs[Math.min(glyphs.length - 1, Math.floor(amp * glyphs.length))];
+      ctx.globalAlpha = Math.min(peakAlpha, amp * peakAlpha);
+      ctx.fillText(glyph, cx * cell + cell * 0.5, cy * cell + cell * 0.5);
+      drawn++;
+    }
+    ctx.globalAlpha = 1;
   }
-  for (let i = pulses.length - 1; i >= 0; i--) {
-    if (!drawPulse(pulses[i], now)) pulses.splice(i, 1);
-  }
-  ctx.globalAlpha = 1;
-  if (!tiles.size) previous = undefined;
-  if (tiles.size || pulses.length) frame = requestAnimationFrame(draw);
+
+  if (!wake.length) previous = undefined;
+  if (wake.length || pulses.length) frame = requestAnimationFrame(draw);
 }
 function isBackgroundTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element) || hasOverlay()) return false;
@@ -162,18 +203,11 @@ function move(event: PointerEvent) {
   for (let i = Math.max(0, distance - 24); i <= distance; i++) {
     const t = distance ? i / distance : 1;
     const tx = Math.round(start.x + (x - start.x) * t), ty = Math.round(start.y + (y - start.y) * t);
-    const neighbors = [[0,0], [0, (tx + ty) % 2 ? -1 : 1], [(tx * 3 + ty) % 2 ? -1 : 1, 0]];
-    for (const [dx, dy] of neighbors) {
-      const nx = tx + dx, ny = ty + dy, key = `${nx}:${ny}`;
-      tiles.delete(key);
-      tiles.set(key, {x:nx, y:ny, time:time - (dx || dy ? 90 : 0)});
-    }
+    const last = wake[wake.length - 1];
+    if (last && last.x === tx && last.y === ty) last.time = time;
+    else wake.push({ x: tx, y: ty, time });
   }
-  while (tiles.size > limit) {
-    const oldest = tiles.keys().next().value;
-    if (oldest === undefined) break;
-    tiles.delete(oldest);
-  }
+  while (wake.length > wakeLimit) wake.shift();
   previous = {x, y};
   if (!frame) frame = requestAnimationFrame(draw);
 }

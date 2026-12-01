@@ -1,8 +1,11 @@
 // Bounded ink studies: writing, building blocks, a career path, a cup and a signal.
+export {};
+
 const artworks = [...document.querySelectorAll<HTMLCanvasElement>('canvas.section-art[data-dither]')];
 const writingFrame = document.querySelector<HTMLElement>('[data-writing-art]');
 const writingVideo = writingFrame?.querySelector<HTMLVideoElement>('.writing-video') ?? null;
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+const compact = window.matchMedia('(max-width: 600px)');
 const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const visible = new Set<HTMLCanvasElement>();
 const drawn = new WeakSet<HTMLCanvasElement>();
@@ -159,12 +162,12 @@ function bindWriting(): void {
 function syncWriting(): void {
   if (!writingFrame || !writingVideo) return;
   writingFrame.dataset.reduced = String(reduced.matches);
-  const shouldLoad = (writingNear || writingVisible) && !paused && !document.hidden && !reduced.matches && !writingError;
+  const shouldLoad = (writingNear || writingVisible) && !paused && !document.hidden && !reduced.matches && !compact.matches && !writingError;
   if (shouldLoad && !writingVideo.getAttribute('src') && writingVideo.dataset.src) {
     writingVideo.src = writingVideo.dataset.src;
     writingVideo.load();
   }
-  const shouldPlay = writingVisible && !paused && !document.hidden && !reduced.matches && !writingError;
+  const shouldPlay = writingVisible && !paused && !document.hidden && !reduced.matches && !compact.matches && !writingError;
   if (shouldPlay) {
     if (writingVideo.readyState >= 2 && writingVideo.currentTime > 0.04) {
       writingFrame.dataset.ready = 'true';
@@ -211,6 +214,7 @@ function connect(): void {
     syncWriting();
   }
   document.addEventListener('visibilitychange', onVisibility);
+  compact.addEventListener('change', syncWriting);
   reduced.addEventListener('change', onMotion);
 }
 connect();
@@ -219,6 +223,6 @@ window.addEventListener('pagehide', () => {
   writingLoadObserver?.disconnect(); writingLoadObserver = null; writingNear = false;
   writingPlayObserver?.disconnect(); writingPlayObserver = null; writingVisible = false; writingVideo?.pause();
   toggle?.removeEventListener('click', onToggle);
-  document.removeEventListener('visibilitychange', onVisibility); reduced.removeEventListener('change', onMotion);
+  document.removeEventListener('visibilitychange', onVisibility); reduced.removeEventListener('change', onMotion); compact.removeEventListener('change', syncWriting);
 });
 window.addEventListener('pageshow', event => { if (event.persisted) connect(); });

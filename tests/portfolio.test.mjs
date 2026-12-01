@@ -309,21 +309,23 @@ test('headings, terminal divider and achievement art separation', async () => {
  }
 });
 
-test('mobile writing and achievement artwork leads its heading in normal flow', async () => {
- for (const width of [320,390]) {
+test('phone Writings has no artwork gap and Achievements artwork still leads its heading', async () => {
+ for (const width of [320,390,495,600]) {
   const page=await browser.newPage({viewport:{width,height:844},reducedMotion:'reduce'});
   try {
    await page.goto(url);
-   for (const id of ['writing','achievements']) {
-    const box=await page.locator(`#${id}`).evaluate(section=>({art:(section.querySelector('.writing-art-frame')||section.querySelector('.achievement-static')).getBoundingClientRect().toJSON(),heading:section.querySelector('h2').getBoundingClientRect().toJSON(),section:section.getBoundingClientRect().toJSON(),float:getComputedStyle(section.querySelector('.art-column')).float}));
-    assert.equal(box.float,'none',`${id} ${width} must not float`);
-    assert.ok(box.art.bottom<=box.heading.top,`${id} ${width} artwork must precede heading: ${JSON.stringify(box)}`);
-    assert.ok(Math.abs(box.art.left-box.heading.left)<1 && Math.abs(box.art.left-box.section.left)<1,`${id} ${width} left alignment: ${JSON.stringify(box)}`);
-   }
+   const writing=page.locator('#writing');
+   assert.equal(await writing.locator('.art-column').isVisible(),false,`Writings artwork at ${width}`);
+   assert.ok(await writing.locator('.writing-link').first().isVisible());
+   assert.ok(await writing.locator('a[href="/writing/"]').isVisible());
+   const box=await page.locator('#achievements').evaluate(section=>({art:section.querySelector('.achievement-static').getBoundingClientRect().toJSON(),heading:section.querySelector('h2').getBoundingClientRect().toJSON(),section:section.getBoundingClientRect().toJSON(),float:getComputedStyle(section.querySelector('.art-column')).float}));
+   assert.equal(box.float,'none',`Achievements at ${width} must not float`);
+   assert.ok(box.art.height>0 && box.art.bottom<=box.heading.top,`Achievements at ${width} artwork must precede heading: ${JSON.stringify(box)}`);
+   assert.ok(Math.abs(box.art.left-box.heading.left)<1 && Math.abs(box.art.left-box.section.left)<1,`Achievements at ${width} left alignment: ${JSON.stringify(box)}`);
   } finally { await page.close(); }
  }
 });
-test('desktop writing artwork reveals only cleared text as it moves, and reverses', async () => {
+test('desktop writing artwork reveals cleared text and reverses only on the first pass', async () => {
  const page=await browser.newPage({viewport:{width:1280,height:800}});
  try {
   await page.goto(url); await page.keyboard.press('Escape');
@@ -343,10 +345,14 @@ test('desktop writing artwork reveals only cleared text as it moves, and reverse
   assert.ok(moving.opacity>.99 && !moving.hidden,JSON.stringify(moving));
   const clipLeft=parseFloat(moving.clip.split(' ').at(-1));
   assert.ok(moving.art.right<=moving.text.left+clipLeft+2,JSON.stringify({moving,clipLeft}));
-  const settled=await sample(1);
-  assert.match(settled.clip,/^inset\(0px(?: 0px){0,3}\)$/);
   const reversed=await sample(0);
   assert.equal(reversed.hidden,true);
+  const settled=await sample(1.1);
+  assert.equal(settled.clip,'none');
+  assert.equal(settled.hidden,false);
+  const returned=await sample(0);
+  assert.equal(returned.hidden,false);
+  assert.equal(returned.clip,'none');
  } finally { await page.close(); }
 });
 
@@ -357,13 +363,14 @@ test('writing remains readable without pinning on narrow or short screens', asyn
    await page.goto(url); await page.keyboard.press('Escape');
    await page.waitForFunction(() => !document.querySelector('.boot'));
    const layout=await page.locator('#writing').evaluate(section=>{
-    const art=section.querySelector('.writing-art-frame').getBoundingClientRect();
+    const art=section.querySelector('.writing-art-frame')?.getBoundingClientRect();
     const content=section.lastElementChild, text=content.getBoundingClientRect();
-    return {art:art.toJSON(),text:text.toJSON(),hidden:content.inert || getComputedStyle(content).visibility==='hidden', overflow:document.documentElement.scrollWidth>innerWidth};
+    return {art:art?.toJSON(),text:text.toJSON(),hidden:content.inert || getComputedStyle(content).visibility==='hidden', overflow:document.documentElement.scrollWidth>innerWidth};
    });
    assert.equal(layout.hidden,false,JSON.stringify({viewport,layout}));
    assert.equal(layout.overflow,false,JSON.stringify({viewport,layout}));
-   assert.ok(layout.art.bottom<=layout.text.top || layout.art.right<=layout.text.left,JSON.stringify({viewport,layout}));
+   if (viewport.width<=600) assert.equal(layout.art?.height??0,0,JSON.stringify({viewport,layout}));
+   else assert.ok(layout.art.height>0 && (layout.art.bottom<=layout.text.top || layout.art.right<=layout.text.left),JSON.stringify({viewport,layout}));
   } finally { await page.close(); }
  }
 });
@@ -453,6 +460,45 @@ test('contact email is the primary contact action at desktop', async () => {
  assert.equal(await email.getAttribute('href'), 'mailto:arvinantobahtiar@gmail.com');
  assert.match(await email.textContent(), /Contact me/);
  assert.ok(await email.evaluate(el=>el.getBoundingClientRect().height)>=44);
+ const rest=await email.evaluate(el=>{const s=getComputedStyle(el);return {sweep:s.getPropertyValue('--contact-sweep').trim(),clip:s.backgroundClip,fill:s.webkitTextFillColor,transition:s.transitionDuration};});
+ assert.equal(rest.sweep,'0%');
+ assert.equal(rest.clip,'text, padding-box');
+ assert.equal(rest.fill,'rgba(0, 0, 0, 0)');
+ assert.equal(rest.transition,'0s');
+ await page.locator('#contact h2').focus();
+ await page.keyboard.press('Tab');
+ const focused=await email.evaluate(el=>{const s=getComputedStyle(el);return {active:document.activeElement===el,visible:el.matches(':focus-visible'),sweep:s.getPropertyValue('--contact-sweep').trim(),outline:s.outlineStyle+' '+s.outlineWidth+' '+s.outlineColor};});
+ assert.deepEqual(focused,{active:true,visible:true,sweep:'100%',outline:'solid 2px rgb(245, 245, 240)'});
+ const socials=page.locator('#contact .social-highlight'); assert.equal(await socials.count(),3);
+ for(const card of await socials.all()) {
+  assert.equal(await card.evaluate(el=>getComputedStyle(el).paddingLeft),'18px');
+  assert.equal(await card.evaluate(el=>getComputedStyle(el).paddingRight),'18px');
+  assert.equal(await card.locator('span[aria-hidden="true"]').isVisible(),true);
+ }
+ await page.close();
+});
+
+test('contact action wipes to the dark surface with its outline and honors pause/reduced motion', async () => {
+ const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'no-preference'}); await page.goto(url);
+ const skip=page.getByRole('button',{name:'Skip intro'}); if(await skip.isVisible().catch(()=>false)) await skip.click();
+ const email=page.locator('#contact a[href^="mailto:"]');
+ await page.evaluate(() => { const section=document.querySelector('#contact'); window.scrollTo(0, section.getBoundingClientRect().top + scrollY - 100); });
+ const rest=await email.evaluate(el=>{const s=getComputedStyle(el);return {sweep:s.getPropertyValue('--contact-sweep').trim(),transitionProperty:s.transitionProperty,transitionDuration:s.transitionDuration,outlineColor:s.outlineColor,fill:s.webkitTextFillColor};});
+ assert.equal(rest.sweep,'0%');
+ assert.match(rest.transitionProperty,/--contact-sweep/);
+ assert.equal(rest.transitionDuration,'0.24s, 0.24s');
+ assert.equal(rest.outlineColor,'rgba(0, 0, 0, 0)');
+ assert.equal(rest.fill,'rgba(0, 0, 0, 0)');
+ await email.hover(); await page.waitForTimeout(320);
+ const hovered=await email.evaluate(el=>{const s=getComputedStyle(el);return {sweep:s.getPropertyValue('--contact-sweep').trim(),outlineColor:s.outlineColor};});
+ assert.deepEqual(hovered,{sweep:'100%',outlineColor:'rgb(245, 245, 240)'});
+ await page.mouse.move(0,0); await page.waitForTimeout(320);
+ await page.locator('#contact h2').focus(); await page.keyboard.press('Tab');
+ assert.equal(await email.evaluate(el=>el.matches(':focus-visible')),true);
+ await page.getByRole('button',{name:'Pause animations'}).click();
+ assert.equal(await email.evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
+ await page.emulateMedia({reducedMotion:'reduce'});
+ assert.equal(await email.evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
  await page.close();
 });
 
@@ -488,6 +534,7 @@ test('experience uses separate date, role and organization columns on desktop', 
 test('native writing navigation and article reload never show the intro', async () => {
  const page=await browser.newPage(); await page.clock.install(); await page.clock.pauseAt(new Date(Date.now()+60000));
  await page.goto(url, {waitUntil:'domcontentloaded'}); await page.keyboard.press('Escape');
+ await page.evaluate(() => { location.hash = '#writing'; });
  await page.locator('#writing a').first().click();
  assert.match(page.url(), /\/writing\/reliable-pipelines\//);
  assert.equal(await page.locator('.boot').count(),0);
@@ -501,6 +548,7 @@ test('returning from an article skips the intro, but a landing reload shows it',
  page.on('pageerror', error => errors.push(error.message));
  try {
   await page.goto(url); await page.keyboard.press('Escape');
+  await page.evaluate(() => { location.hash = '#writing'; });
   await page.locator('#writing a').first().click();
   await page.locator('a[href="/#writing"]').click();
   assert.equal(await page.locator('.boot').count(), 0, 'return link should not replay intro');
