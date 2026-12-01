@@ -6,9 +6,29 @@ dist/
 .env*
 !.env.example
 *.log
+*.tsbuildinfo
 .screenshots/
 .astro/
+.sanity/
 .art_evidence/
 /graphify-out/
 .worktrees/
+
+# Test & coverage
+coverage/
+playwright-report/
+test-results/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
 
