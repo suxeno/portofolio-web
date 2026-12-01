@@ -10,4 +10,5 @@ dist/
 .astro/
 .art_evidence/
 /graphify-out/
+.worktrees/
 
